@@ -2,6 +2,7 @@
 package history
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -136,24 +137,12 @@ func (s *Store) Save(input SaveInput) (chat.Chat, error) {
 				return input.Chat, e
 			}
 			p := "images/" + c.ID + "/" + a.ID + ".png"
-			in, e := os.Open(src)
-			if e != nil {
-				return input.Chat, e
+			created, err := installImage(root, p, src)
+			if created {
+				copied = append(copied, p)
 			}
-			out, e := root.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-			if e != nil {
-				_ = in.Close()
-				return input.Chat, e
-			}
-			copied = append(copied, p)
-			_, copyErr := io.Copy(out, in)
-			_ = in.Close() // read-only source
-			if copyErr == nil {
-				copyErr = out.Sync()
-			}
-			closeErr := out.Close()
-			if e = errors.Join(copyErr, closeErr); e != nil {
-				return input.Chat, e
+			if err != nil {
+				return input.Chat, err
 			}
 			c.Attachments[i].Path = p
 		} else {
@@ -186,6 +175,63 @@ func (s *Store) Save(input SaveInput) (chat.Chat, error) {
 	committed = true
 	return c, nil
 }
+
+// installImage returns whether this attempt owns the file, including on write
+// failure. An interrupted earlier save may have copied it before committing JSON.
+func installImage(root *os.Root, name, src string) (bool, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return false, err
+	}
+	defer in.Close()
+	out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if errors.Is(err, os.ErrExist) {
+		return false, verifyImage(root, name, in)
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err = io.Copy(out, in); err == nil {
+		err = out.Sync()
+	}
+	return true, errors.Join(err, out.Close())
+}
+
+func verifyImage(root *os.Root, name string, src *os.File) error {
+	stored, err := root.Lstat(name)
+	if err != nil {
+		return err
+	}
+	source, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	conflict := errors.New("в архиве уже есть другой файл с этим ID снимка")
+	if !stored.Mode().IsRegular() || stored.Size() != source.Size() {
+		return conflict
+	}
+	previous, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer previous.Close()
+	var a, b [32 << 10]byte
+	for left := source.Size(); left > 0; {
+		n := min(left, int64(len(a)))
+		if _, err := io.ReadFull(src, a[:n]); err != nil {
+			return err
+		}
+		if _, err := io.ReadFull(previous, b[:n]); err != nil {
+			return err
+		}
+		if !bytes.Equal(a[:n], b[:n]) {
+			return conflict
+		}
+		left -= n
+	}
+	return nil
+}
+
 func (s *Store) Load(id string) (chat.Chat, error) {
 	if !idPattern.MatchString(id) {
 		return chat.Chat{}, errors.New("некорректный ID чата")
