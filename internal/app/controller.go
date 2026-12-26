@@ -519,12 +519,13 @@ func (c *Controller) saveSettingsLocked(cfg settings.Config) (Snapshot, error) {
 	}
 	c.mu.Lock()
 	c.settings = cfg
-	c.changedLocked()
-	c.mu.Unlock()
 	if a := c.autoAnswers; a != nil {
 		a.logContent.Store(cfg.Diagnostics.IncludeContent)
 	}
-	if c.logContent.Swap(cfg.Diagnostics.IncludeContent) != cfg.Diagnostics.IncludeContent {
+	logContentChanged := c.logContent.Swap(cfg.Diagnostics.IncludeContent) != cfg.Diagnostics.IncludeContent
+	c.changedLocked()
+	c.mu.Unlock()
+	if logContentChanged {
 		c.logger.Info("log content setting changed", "include_content", cfg.Diagnostics.IncludeContent)
 	}
 	if c.deps.Window != nil {

@@ -81,6 +81,8 @@ func ask(t *testing.T, c *Controller, f *fakeProvider, text string, result error
 	<-f.started
 	f.finish <- result
 	waitIdle(t, c)
+	// Logging follows the transition to idle, outside the controller lock.
+	c.workers.Wait()
 }
 
 func TestSessionLogOmitsContentUntilEnabled(t *testing.T) {
@@ -105,6 +107,30 @@ func TestSessionLogOmitsContentUntilEnabled(t *testing.T) {
 	text = logs.String()
 	if !strings.Contains(text, "include_content=true") || !strings.Contains(text, "question=visible-question-marker") || !strings.Contains(text, "answer=answer") {
 		t.Fatalf("content missing while enabled:\n%s", text)
+	}
+}
+
+func TestLogContentChangeDuringRequest(t *testing.T) {
+	for _, before := range []bool{false, true} {
+		c, f, logs, _ := setupLogged(t, nil)
+		cfg := c.Snapshot().Settings
+		cfg.Diagnostics.IncludeContent = before
+		if _, err := c.UpdateSettings(cfg); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Submit(SubmitInput{RequestID: chat.ID(), ChatID: c.Snapshot().ActiveChatID, Text: "sensitive"}); err != nil {
+			t.Fatal(err)
+		}
+		<-f.started
+		cfg.Diagnostics.IncludeContent = !before
+		if _, err := c.UpdateSettings(cfg); err != nil {
+			t.Fatal(err)
+		}
+		f.finish <- nil
+		c.workers.Wait()
+		if text := logs.String(); !strings.Contains(text, "answer_chars=6") || strings.Contains(text, "answer=answer") {
+			t.Fatalf("included answer without consent at both submission and completion:\n%s", text)
+		}
 	}
 }
 

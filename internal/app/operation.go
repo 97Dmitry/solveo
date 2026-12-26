@@ -236,6 +236,7 @@ func (c *Controller) submit(in SubmitInput, origin submitOrigin) (string, error)
 		chatID:            doc.ID,
 		cancel:            cancel,
 		started:           time.Now(),
+		logContent:        c.logContent.Load(),
 		automaticQuestion: origin.automatic,
 		answerID:          c.question.autoAnswerID,
 		messageID:         turn.ID,
@@ -277,12 +278,13 @@ func (c *Controller) submit(in SubmitInput, origin submitOrigin) (string, error)
 	c.changedLocked()
 	draft := c.drafts[doc.ID]
 	clearDraft := origin.kind == originComposer && in.RetryMessageID == "" && draft.Text == in.Text && draft.Revision == in.DraftRevision && draft.ReplyToID == in.ReplyToID && draft.ReplyToKind == in.ReplyToKind
+	logContent := c.op.logContent
 	c.workers.Add(1)
 	c.mu.Unlock()
 	cfg := *turn.RequestConfig
 	c.logger.Info("request started", "op", opID, "chat", doc.ID, "message", turn.ID, "origin", originNames[origin.kind], "retry", in.RetryMessageID != "",
 		"model", cfg.Model, "reasoning", cfg.Reasoning, "parallel", cfg.ParallelAnswers, "images", len(ids), "chars", utf8.RuneCountInString(turn.Text),
-		"reply_to", turn.ReplyToKind, c.content("question", turn.Text))
+		"reply_to", turn.ReplyToKind, c.requestContent(logContent, "question", turn.Text))
 	c.markTranscriptSent(sentSegments)
 	c.publish()
 	go c.runSubmit(ctx, opID, doc, turn, sources, ids, draft, clearDraft)
@@ -430,8 +432,7 @@ func (c *Controller) setPending(opID string, p pendingSave, e error) {
 		c.pauseQuestionLocked()
 		c.scheduleQuestionLocked()
 	}
-	started := c.op.started
-	messageID := c.op.messageID
+	op := c.op
 	c.op.Phase = phaseSavePending
 	c.op.Message = "Результат пока не сохранён"
 	c.err = e.Error()
@@ -441,7 +442,7 @@ func (c *Controller) setPending(opID string, p pendingSave, e error) {
 	}
 	c.changedLocked()
 	c.mu.Unlock()
-	c.logTurn(opID, messageID, started, p.doc, e)
+	c.logTurn(op, p.doc, e)
 	c.publish()
 }
 func (c *Controller) finishSave(opID string, saved chat.Chat, p pendingSave) {
@@ -466,8 +467,7 @@ func (c *Controller) finishSave(opID string, saved chat.Chat, p pendingSave) {
 	}
 	c.rememberLocked(saved)
 	c.pending = nil
-	started := c.op.started
-	messageID := c.op.messageID
+	op := c.op
 	paths := []string{}
 	queued := map[string]string{}
 	if p.cleanupIDs != nil {
@@ -496,7 +496,7 @@ func (c *Controller) finishSave(opID string, saved chat.Chat, p pendingSave) {
 	c.op = operation{Operation: Operation{Phase: phaseIdle}}
 	c.changedLocked()
 	c.mu.Unlock()
-	c.logTurn(opID, messageID, started, saved, nil)
+	c.logTurn(op, saved, nil)
 	if len(paths) > 0 && c.deps.NativeHost != nil {
 		archived := map[string]chat.Attachment{}
 		for _, a := range saved.Attachments {

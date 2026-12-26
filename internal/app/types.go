@@ -276,6 +276,7 @@ type operation struct {
 	chatID            string
 	cancel            context.CancelFunc
 	started           time.Time
+	logContent        bool
 }
 
 func (o operation) supersededCancellation(status string) bool {
