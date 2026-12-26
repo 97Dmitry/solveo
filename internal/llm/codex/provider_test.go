@@ -140,11 +140,12 @@ func TestParallelSolutionFollowupDoesNotForceBriefFullSolution(t *testing.T) {
 	}
 }
 
-func TestOrdinaryPromptUsesMainSolutionFormat(t *testing.T) {
+func TestProgrammingPromptUsesMainSolutionFormat(t *testing.T) {
 	c := New("codex", "", time.Minute, "", "")
 	for _, question := range []string{"Найди медиану двух отсортированных массивов за O(log(min(m,n)))", ""} {
 		t.Run(question, func(t *testing.T) {
 			request := llm.Request{Turn: chat.Message{Text: question}, Config: chat.New().Config}
+			request.Config.DialogueType = chat.DialogueProgramming
 			ordinary := c.prompt(request)
 			request.Purpose = chat.AnswerSolution
 			if ordinary != c.prompt(request) {
@@ -154,6 +155,22 @@ func TestOrdinaryPromptUsesMainSolutionFormat(t *testing.T) {
 				t.Fatalf("missing task-dependent answer format: %s", ordinary)
 			}
 		})
+	}
+}
+
+func TestNewChatUsesGeneralDialogueWithoutProgrammingTemplate(t *testing.T) {
+	c := &Client{}
+	r := llm.Request{Turn: chat.Message{Text: "О чём договорились?"}, Config: chat.New().Config}
+	for _, purpose := range []string{"", chat.AnswerSolution, chat.AnswerApproach} {
+		r.Purpose = purpose
+		if text := c.prompt(r); strings.Contains(text, "сложность") || strings.Contains(text, "Начни с одной строки") {
+			t.Fatalf("programming template in %q: %s", purpose, text)
+		}
+	}
+	r.Config.DialogueType = ""
+	r.Purpose = ""
+	if !strings.Contains(c.prompt(r), "Начни с одной строки") {
+		t.Fatal("legacy dialogue lost its original format")
 	}
 }
 

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/97Dmitry/solveo/internal/chat"
 	"github.com/97Dmitry/solveo/internal/llm"
 	"github.com/97Dmitry/solveo/internal/stt"
 )
@@ -123,7 +122,7 @@ func (c *Controller) startAutomaticAnswers(sessionID string) error {
 		}
 		if err == nil {
 			cfg := c.settings.Audio
-			preset := chat.Chat{Config: c.active.Config, GlobalInstructions: c.active.GlobalInstructions}
+			preset := c.autoAnswersPresetLocked()
 			err = c.resumeAutoAnswers(sessionID, cfg.BuilderModel, cfg.BuilderReasoning, preset)
 		}
 		if err != nil {
@@ -196,11 +195,11 @@ func (c *Controller) pauseAutomaticAnswers(sessionID, cause string) error {
 		return ErrStale
 	}
 	wasActive := a.question.automatic || c.autoStart.cancel != nil
-	if c.autoStart.cancel != nil {
-		c.autoStart.cancel()
-		c.autoStart.cancel = nil
-		c.autoStart.generation++
+	if a.autoUpdate != nil && a.autoUpdate.replace {
+		wasActive = wasActive || a.autoUpdate.resume
+		a.autoUpdate.resume = false
 	}
+	c.cancelAutoStartLocked()
 	if cause == "" || wasActive {
 		c.autoStart.err = uiText(cause)
 	}
@@ -209,6 +208,14 @@ func (c *Controller) pauseAutomaticAnswers(sessionID, cause string) error {
 		c.logger.Info("automatic answers paused", "session", a.active.ID, "source_error", c.autoStart.err)
 	}
 	return nil
+}
+
+func (c *Controller) cancelAutoStartLocked() {
+	if c.autoStart.cancel != nil {
+		c.autoStart.cancel()
+		c.autoStart.cancel = nil
+		c.autoStart.generation++
+	}
 }
 
 type autoStatus struct {

@@ -1,7 +1,7 @@
 # Question card state machine
 
 - Pure bounded state under the caller's mutex; no I/O, goroutines or scheduling here. Only new system finals trigger analysis. Microphone finals provide context; system partials block automatic send. The automatic ingestion and validation share IsFiller, which preserves short meaningful replies, numbers and technical words.
-- Input.Context is supplied by the controller for interpreting speech. In automatic mode Recent can also contain earlier answered questions, with bounded answer excerpts in RecentAnswers keyed by question ID. Keep chat files and answer instructions out of analysis input.
+- Input.DialogueType and Context are supplied by the controller for interpreting speech. In automatic mode Recent can also contain earlier answered questions, with bounded answer excerpts in RecentAnswers keyed by question ID. Keep chat files and answer instructions out of analysis input.
 - Snapshot token invalidates late responses on edit/skip/navigation/disable; ordinary new finals remain a tail after the accepted snapshot. A saved manual version is frozen and bypasses freshness checks.
 - Card owns copies of source text. Never depend on the live transcript or discard unprocessed conditions on overflow. Accepted versions persist with chat messages in the application.
 - Validate model IDs against the snapshot. Automatic cards require fresh substantive system evidence, except for an explicit draft check. A continuing draft preserves its sources and may cite only its own processed evidence. An independent automatic question uses only new evidence. No-question results advance the boundary and preserve an existing card. Tests: go test ./internal/questionbuilder.

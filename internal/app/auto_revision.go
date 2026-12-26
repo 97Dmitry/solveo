@@ -22,6 +22,14 @@ func (c *Controller) startAutoRevisionLocked(doc chat.Chat, index int, card ques
 		Question: card,
 		Attempt:  chat.Attempt{ID: chat.ID(), Status: chat.StatusRequesting, ConfigRevision: m.ConfigRevision},
 	}
+	if automatic && c.autoSession {
+		cfg := doc.Config
+		revision.RequestConfig = &cfg
+		revision.Attempt.ConfigRevision = doc.ConfigRevision
+	} else if previous, ok := doc.AnswerRevisions[m.ID]; !automatic && ok {
+		revision.RequestConfig = previous.RequestConfig
+		revision.Attempt.ConfigRevision = previous.Attempt.ConfigRevision
+	}
 	if doc.AnswerRevisions == nil {
 		doc.AnswerRevisions = map[string]chat.AnswerRevision{}
 	}
@@ -72,10 +80,13 @@ func (c *Controller) runAutoRevision(ctx context.Context, opID string, doc chat.
 	turn.Text, turn.Question, turn.Status = revision.Question.Text, &revision.Question, chat.StatusRequesting
 	turn.Attempts = append(slices.Clone(turn.Attempts), revision.Attempt)
 	config := doc.Config
-	if original.RequestConfig != nil {
+	if revision.RequestConfig != nil {
+		config = *revision.RequestConfig
+	} else if original.RequestConfig != nil {
 		config = *original.RequestConfig
 	}
 	turn.RequestConfig = &config
+	turn.ConfigRevision = revision.Attempt.ConfigRevision
 	next := index + 1
 	ref := &llm.AnswerContext{MessageID: original.ID, Question: original.Text}
 	if next < len(doc.Messages) && doc.Messages[next].Role == chat.RoleAssistant {
@@ -92,7 +103,7 @@ func (c *Controller) runAutoRevision(ctx context.Context, opID string, doc chat.
 	c.mu.Unlock()
 	c.publish()
 	result, err := c.deps.Provider.Generate(ctx, llm.Request{
-		ChatID: doc.ID, GlobalInstructions: doc.GlobalInstructions,
+		ChatID: doc.ID, GlobalInstructions: doc.GlobalInstructions, ContextFiles: doc.ContextFiles,
 		History: prior, Revision: ref, Turn: turn, Config: config, ConfigRevision: turn.ConfigRevision,
 		AutoAnswers: committedAutoAnswers(doc, original.ID), State: doc.ProviderState, Images: []llm.Image{},
 	}, c.streamSink(opID, doc.ID, turn.ID, revision.Attempt.ID, blockMessage))
@@ -160,6 +171,7 @@ func commitAutoRevision(doc *chat.Chat, index, next int, turn chat.Message, text
 	doc.Messages[index] = turn
 	if next > index+1 {
 		doc.Messages[index+1].Text = text
+		doc.Messages[index+1].ConfigRevision = turn.ConfigRevision
 	} else {
 		answer := chat.Message{
 			ID: chat.ID(), Role: chat.RoleAssistant, Text: text, Status: chat.StatusComplete,

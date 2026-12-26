@@ -76,6 +76,7 @@ type Controller struct {
 	autoSince   time.Time
 	autoError   string
 	autoStart   autoStart
+	autoUpdate  *autoSessionUpdate // only used by the auxiliary controller
 
 	// Session log (diagnostics.go); logContent mirrors settings.Diagnostics.IncludeContent.
 	logger     *slog.Logger
@@ -157,6 +158,19 @@ func newScopedController(d Dependencies, autoSession bool) (*Controller, error) 
 		}, true)
 		if e != nil {
 			c.autoError = "Не удалось открыть архив автоответов: " + e.Error()
+		} else {
+			a := c.autoAnswers
+			a.mu.Lock()
+			owner := a.active.AutoSourceChatID
+			// The archive selected at startup is the default session.
+			// Adopt a legacy unlinked default without modifying the archive.
+			if owner == "" {
+				a.active.AutoSourceChatID = c.active.ID
+			}
+			a.mu.Unlock()
+			c.mu.Lock()
+			c.syncAutoSessionLocked(owner != "" && owner != c.active.ID)
+			c.mu.Unlock()
 		}
 	}
 	c.initAudioHistory()
@@ -205,6 +219,7 @@ func (c *Controller) availableLocked() error {
 }
 func (c *Controller) changedLocked() {
 	c.revision++
+	c.applyAutoSessionUpdateLocked()
 	c.scheduleAutomaticQuestionLocked()
 }
 func (c *Controller) publish() {
@@ -217,7 +232,13 @@ func (c *Controller) publish() {
 func (c *Controller) Snapshot() Snapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	doc := chat.Clone(c.active)
+	doc := c.active
+	contextFiles := make([]ContextFileView, 0, len(doc.ContextFiles))
+	for _, file := range doc.ContextFiles {
+		contextFiles = append(contextFiles, ContextFileView{Name: file.Name, Bytes: len(file.Text)})
+	}
+	doc.ContextFiles = nil
+	doc = chat.Clone(doc)
 	q := []AttachmentView{}
 	imgs := []AttachmentView{}
 	makeView := func(id, label string) AttachmentView {
@@ -267,6 +288,7 @@ func (c *Controller) Snapshot() Snapshot {
 		workErr = c.streamErr
 	}
 	return Snapshot{
+		ContextFiles:   contextFiles,
 		Profiles:       c.profileViewsLocked(),
 		ProfilesError:  c.profilesErr,
 		Revision:       c.revision,
@@ -344,7 +366,13 @@ func (c *Controller) SaveChatConfig(in ConfigInput) (Snapshot, error) {
 		c.mu.Unlock()
 		return Snapshot{}, ErrStale
 	}
+	contextFiles, err := contextFilesWithChanges(c.active, in)
+	if err != nil {
+		c.mu.Unlock()
+		return Snapshot{}, err
+	}
 	doc := chat.Clone(c.active)
+	doc.ContextFiles = contextFiles
 	doc.Config = in.Config
 	doc.ConfigRevision++
 	doc.Title = strings.TrimSpace(in.Title)
@@ -364,6 +392,7 @@ func (c *Controller) SaveChatConfig(in ConfigInput) (Snapshot, error) {
 	if e == nil {
 		c.active = chat.Clone(saved)
 		c.rememberLocked(saved)
+		c.syncAutoSessionLocked(false)
 	} else {
 		c.err = e.Error()
 	}
@@ -416,6 +445,9 @@ func (c *Controller) switchChat(id, profileID string, profileRevision uint64) (S
 	if e == nil {
 		c.active = chat.Clone(doc)
 		c.rememberLocked(doc)
+		if id == "" {
+			c.syncAutoSessionLocked(true)
+		}
 		c.err = ""
 	} else {
 		c.err = e.Error()

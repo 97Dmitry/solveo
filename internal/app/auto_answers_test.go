@@ -287,12 +287,6 @@ func TestDedicatedAutoAnswersContinueAlongsideManualChatAndRestore(t *testing.T)
 	if err != nil || detail.Text != "answer" || len(c.Snapshot().Messages) != 1 {
 		t.Fatal(detail, err)
 	}
-	if _, err := c.NewChat(); err != nil {
-		t.Fatal(err)
-	}
-	if !c.AutoAnswersSnapshot().Running {
-		t.Fatal("main chat navigation paused automatic answers")
-	}
 	if err := c.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -333,6 +327,104 @@ func TestDedicatedAutoAnswersContinueAlongsideManualChatAndRestore(t *testing.T)
 	if view := restored.AutoAnswersSnapshot(); len(view.Items) != 2 || view.Items[0].ID != req.Turn.ID || !view.Items[0].Revised {
 		t.Fatal(view)
 	}
+}
+
+func TestNewChatStartsFreshAutoAnswersAndPreservesSavedCards(t *testing.T) {
+	c, provider, _ := testDedicatedAutoAnswers(t)
+	main := c.Snapshot().ActiveChatID
+	previous := c.AutoAnswersSnapshot().SessionID
+	armTestAutoAnswers(t, c, previous)
+	ask := func(id, text string) llm.Request {
+		c.observeQuestion(main, questionbuilder.Segment{ID: id, Track: "system", Final: true, At: chat.Now().Format(time.RFC3339Nano), Text: text})
+		_ = awaitAutoAnalysis(t, provider)
+		provider.results <- questionbuilder.Result{HasQuestion: true, Ready: true, Text: text, SourceIDs: []string{id}}
+		return nextAutomaticRequest(t, provider.fakeProvider)
+	}
+	saved := ask("first", "Какие есть типы данных?")
+	provider.finish <- nil
+	waitIdle(t, c.autoAnswers)
+	_ = ask("second", "Как работает сборщик мусора?")
+
+	state, err := c.NewChat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitAutoStart(t, c, func(view AutoAnswersView) bool {
+		return view.SessionID != previous && view.Running && len(view.Items) == 0
+	})
+	main = state.ActiveChatID
+	fresh := c.AutoAnswersSnapshot()
+	next := ask("next", "Что такое метод Ньютона?")
+	if next.ChatID != fresh.SessionID || len(next.History) != 0 || len(next.AutoAnswers) != 0 {
+		t.Fatal("new chat used the previous conversation", next)
+	}
+	provider.finish <- nil
+	waitIdle(t, c.autoAnswers)
+	if err := c.AutoAnswersCommand("openAnswers", previous, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := c.AutoAnswerDetail(previous, saved.Turn.ID)
+	if err != nil || detail.Text != "answer" {
+		t.Fatal("previous completed answer was lost", detail, err)
+	}
+}
+
+func TestSavedChatPresetAppliesToNextAutoAnswer(t *testing.T) {
+	c, provider, _ := testDedicatedAutoAnswers(t)
+	main := c.Snapshot()
+	session := c.AutoAnswersSnapshot().SessionID
+	armTestAutoAnswers(t, c, session)
+	ask := func(id, text string) questionbuilder.Input {
+		c.observeQuestion(main.ActiveChatID, questionbuilder.Segment{ID: id, Track: "system", Final: true, At: chat.Now().Format(time.RFC3339Nano), Text: text})
+		in := awaitAutoAnalysis(t, provider)
+		provider.results <- questionbuilder.Result{HasQuestion: true, Ready: true, Text: text, SourceIDs: []string{id}}
+		return in
+	}
+	_ = ask("first", "Какие есть типы данных?")
+	first := nextAutomaticRequest(t, provider.fakeProvider)
+
+	config := main.Config
+	config.DialogueType = chat.DialogueDefense
+	config.Context = "Защита работы по численным методам"
+	config.Model = "new-answer-model"
+	config.ParallelAnswers = true
+	files := []chat.ContextFile{{Name: "research.txt", Text: "Основные результаты работы"}}
+	if _, err := c.SaveChatConfig(ConfigInput{ChatID: main.ActiveChatID, ExpectedRevision: main.ConfigRevision, Config: config, AddContextFiles: files}); err != nil {
+		t.Fatal(err)
+	}
+	provider.finish <- nil
+	waitIdle(t, c.autoAnswers)
+
+	in := ask("next", "Как посчитана погрешность?")
+	next := nextAutomaticRequest(t, provider.fakeProvider)
+	if in.DialogueType != config.DialogueType || in.Context != config.Context {
+		t.Fatal("analysis used old preparation", in)
+	}
+	config.ParallelAnswers = false
+	if next.Config != config || next.ConfigRevision <= first.ConfigRevision || !slices.Equal(next.ContextFiles, files) {
+		t.Fatal("answer used old preparation", next)
+	}
+	if next.ChatID != session || len(next.History) != 2 || next.History[0].ID != first.Turn.ID {
+		t.Fatal("saving preparation changed sessions", next)
+	}
+	provider.finish <- nil
+	waitIdle(t, c.autoAnswers)
+
+	c.observeQuestion(main.ActiveChatID, questionbuilder.Segment{
+		ID: "clarification", Track: "system", Final: true, At: chat.Now().Format(time.RFC3339Nano),
+		Text: "Вернёмся к типам данных. Только числовые.",
+	})
+	_ = awaitAutoAnalysis(t, provider)
+	provider.results <- questionbuilder.Result{
+		HasQuestion: true, Ready: true, FollowUp: true, Refinement: true, TargetQuestionID: first.Turn.ID,
+		Text: "Какие есть числовые типы данных?", SourceIDs: []string{"clarification"},
+	}
+	refined := nextAutomaticRequest(t, provider.fakeProvider)
+	if refined.Turn.ID != first.Turn.ID || refined.Config != config || refined.ConfigRevision != next.ConfigRevision {
+		t.Fatal("new clarification used the original answer's preparation", refined)
+	}
+	provider.finish <- nil
+	waitIdle(t, c.autoAnswers)
 }
 
 func TestAutoAnswersRejectStaleRecoveryAndEmptySessionTarget(t *testing.T) {

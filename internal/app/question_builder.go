@@ -253,7 +253,13 @@ func (c *Controller) analyzeQuestion() {
 		in.Recent, in.RecentAnswers = c.autoAnalysisContextLocked()
 	}
 	cfg := chat.Config{Model: c.settings.Audio.BuilderModel, Reasoning: c.settings.Audio.BuilderReasoning}
-	contextText := strings.Join([]string{c.active.Config.Position, c.active.Config.Stack, c.active.Config.InterviewFormat, c.active.Config.Context}, "\n")
+	// Use the dialogue metadata and description without documents or answer instructions.
+	activeConfig := c.active.Config
+	in.DialogueType = activeConfig.DialogueType
+	contextText := activeConfig.Context
+	if activeConfig.DialogueType == "" || activeConfig.DialogueType == chat.DialogueInterview {
+		contextText = strings.Join([]string{activeConfig.Position, activeConfig.Stack, activeConfig.InterviewFormat, contextText}, "\n")
+	}
 	runes := []rune(contextText)
 	if len(runes) > 4000 {
 		runes = runes[:4000]

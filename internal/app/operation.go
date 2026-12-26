@@ -346,6 +346,7 @@ func (c *Controller) runSubmit(ctx context.Context, opID string, doc chat.Chat, 
 	attemptID := turn.Attempts[len(turn.Attempts)-1].ID
 	if e == nil {
 		req := llm.Request{
+			ContextFiles:       doc.ContextFiles,
 			ChatID:             doc.ID,
 			GlobalInstructions: doc.GlobalInstructions,
 			History:            append([]chat.Message(nil), doc.Messages[:len(doc.Messages)-1]...),

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/97Dmitry/solveo/internal/chat"
 	"github.com/97Dmitry/solveo/internal/history"
@@ -47,6 +48,81 @@ type AutoAnswerDetail struct {
 	Status      string `json:"status"`
 	Revision    string `json:"revision"`
 	SavedAnswer bool   `json:"saved_answer"`
+}
+
+type autoSessionUpdate struct {
+	preset  chat.Chat
+	replace bool
+	resume  bool
+}
+
+func (c *Controller) autoAnswersPresetLocked() chat.Chat {
+	return chat.Chat{
+		ID: c.active.ID, Config: c.active.Config, GlobalInstructions: c.active.GlobalInstructions,
+		ContextFiles: slices.Clone(c.active.ContextFiles),
+	}
+}
+
+// Main-chat commits notify the auxiliary controller under the parent → child
+// lock order. The child applies the change before dispatching its next answer.
+func (c *Controller) syncAutoSessionLocked(replace bool) {
+	a := c.autoAnswers
+	if c.closed || a == nil {
+		return
+	}
+	preset := c.autoAnswersPresetLocked()
+	if replace {
+		c.cancelAutoStartLocked()
+		c.autoStart.err = ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if replace {
+		resume := a.question.automatic || (a.autoUpdate != nil && a.autoUpdate.resume)
+		a.pauseQuestionLocked()
+		a.autoUpdate = &autoSessionUpdate{preset: preset, replace: true, resume: resume}
+	} else if a.autoUpdate != nil && a.autoUpdate.replace {
+		if a.autoUpdate.preset.ID == preset.ID {
+			a.autoUpdate.preset = preset
+		}
+	} else if a.followsAutoPresetLocked(preset.ID) {
+		a.autoUpdate = &autoSessionUpdate{preset: preset}
+	}
+	a.changedLocked()
+}
+
+func (c *Controller) followsAutoPresetLocked(chatID string) bool {
+	owner := c.active.AutoSourceChatID
+	return owner == chatID || (owner == "" && len(c.active.Messages) == 0)
+}
+
+func (c *Controller) applyAutoSessionUpdateLocked() {
+	next := c.autoUpdate
+	if next == nil || c.closed {
+		return
+	}
+	if next.replace && c.op.Phase == phaseRequesting && c.op.cancel != nil {
+		c.op.cancel()
+	}
+	if c.availableLocked() != nil {
+		return
+	}
+	c.autoUpdate = nil
+	if !next.replace {
+		if c.followsAutoPresetLocked(next.preset.ID) {
+			applyAutoAnswersPreset(&c.active, next.preset)
+		}
+		return
+	}
+	// Save the fresh session with its first question. The old session is
+	// already committed, and remains accessible from the history selector.
+	c.active = newChat(next.preset.GlobalInstructions)
+	applyAutoAnswersPreset(&c.active, next.preset)
+	c.err = ""
+	c.question.lastStart = time.Time{}
+	if next.resume {
+		c.enableAutoQuestionsLocked()
+	}
 }
 
 // The parent alone owns connection/account lifecycle. The answer scope uses
@@ -276,7 +352,7 @@ func (c *Controller) AutoAnswersCommand(action, sessionID, cardID, revisionID st
 	c.mu.Lock()
 	closed := c.closed
 	starting := c.autoStart.cancel != nil
-	active := chat.Chat{Config: c.active.Config, GlobalInstructions: c.active.GlobalInstructions}
+	active := c.autoAnswersPresetLocked()
 	c.mu.Unlock()
 	if closed {
 		return ErrStale
@@ -348,38 +424,54 @@ func (c *Controller) resumeAutoAnswers(id, model, reasoning string, preset chat.
 	if err := a.availableLocked(); err != nil {
 		return err
 	}
-	if a.active.ConfigRevision == 1 && len(a.active.Messages) == 0 {
+	if a.followsAutoPresetLocked(preset.ID) {
 		applyAutoAnswersPreset(&a.active, preset)
 	}
 	a.settings.Audio.BuilderModel = model
 	a.settings.Audio.BuilderReasoning = reasoning
-	a.autoSince = c.deps.Now().UTC()
-	a.question.automatic = true
-	a.err = ""
-	b := a.questionLocked()
+	a.enableAutoQuestionsLocked()
+	return nil
+}
+
+func (c *Controller) enableAutoQuestionsLocked() {
+	c.autoSince = c.deps.Now().UTC()
+	c.question.automatic = true
+	c.err = ""
+	b := c.questionLocked()
 	b.Enable(true)
-	for i := len(a.active.Messages) - 1; i >= 0; i-- {
-		m := a.active.Messages[i]
+	for i := len(c.active.Messages) - 1; i >= 0; i-- {
+		m := c.active.Messages[i]
 		if m.Role != chat.RoleUser {
 			continue
 		}
 		if m.Status == chat.StatusComplete && m.Question != nil {
-			a.question.autoTurnID = m.ID
-			if i+1 < len(a.active.Messages) && a.active.Messages[i+1].Role == chat.RoleAssistant {
-				a.question.autoAnswerID = a.active.Messages[i+1].ID
+			c.question.autoTurnID = m.ID
+			if i+1 < len(c.active.Messages) && c.active.Messages[i+1].Role == chat.RoleAssistant {
+				c.question.autoAnswerID = c.active.Messages[i+1].ID
 			}
 		}
 		break
 	}
-	a.scheduleAutomaticQuestionLocked()
-	return nil
+	c.scheduleAutomaticQuestionLocked()
 }
 
 func applyAutoAnswersPreset(doc *chat.Chat, preset chat.Chat) {
-	doc.Config = preset.Config
-	doc.Config.ParallelAnswers = false
+	cfg := preset.Config
+	cfg.ParallelAnswers = false
+	filesChanged := !slices.Equal(doc.ContextFiles, preset.ContextFiles)
+	doc.AutoSourceChatID = preset.ID
+	if doc.Config == cfg && doc.GlobalInstructions == preset.GlobalInstructions && !filesChanged {
+		return
+	}
+	// A Codex thread already contains its old materials. Start a fresh
+	// provider thread when they change, while retaining committed cards.
+	if filesChanged {
+		doc.ProviderState = nil
+	}
+	doc.Config = cfg
 	doc.ConfigRevision++
 	doc.GlobalInstructions = preset.GlobalInstructions
+	doc.ContextFiles = slices.Clone(preset.ContextFiles)
 }
 
 func (c *Controller) newAutoAnswersSession(expectedID string, preset chat.Chat) error {
@@ -417,6 +509,7 @@ func (c *Controller) pauseAutoAnswers(sessionID string) {
 	if sessionID != "" && c.active.ID != sessionID {
 		return
 	}
+	c.autoUpdate = nil
 	c.pauseQuestionLocked()
 }
 

@@ -469,6 +469,7 @@ export default function App() {
           {panel === "configuration" && (
             <ChatSettings
               loadModels={loadModels}
+              saveError={error}
               busy={state.working}
               profileActions={{
                 save: actions.saveProfile,
@@ -479,8 +480,8 @@ export default function App() {
               key={`${s.active_chat_id}:${s.config_revision}`}
               snapshot={s}
               onClose={close}
-              onSave={(title, config) =>
-                actions.saveConfig(s.active_chat_id, title, config, s.config_revision)
+              onSave={(title, config, files) =>
+                actions.saveConfig(s.active_chat_id, title, config, s.config_revision, files)
               }
             />
           )}

@@ -45,6 +45,7 @@ type Card struct {
 type Input struct {
 	Automatic        bool              `json:"automatic,omitempty"`
 	DraftCheck       bool              `json:"draft_check,omitempty"`
+	DialogueType     string            `json:"dialogue_type,omitempty"`
 	ProcessedThrough uint64            `json:"processed_through"`
 	Token            uint64            `json:"-"`
 	End              uint64            `json:"-"`

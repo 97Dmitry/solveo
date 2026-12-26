@@ -35,12 +35,14 @@ export function audioFixture(): AudioState {
 export function snapshotFixture(): Snapshot {
   return {
     profiles: [],
+    context_files: [],
     profiles_error: "",
     revision: 1,
     active_chat_id: "first",
     title: "Новый чат",
     provider_id: "codex",
     config: {
+      dialogue_type: "",
       position: "",
       stack: "",
       interview_format: "",

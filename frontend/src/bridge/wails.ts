@@ -28,6 +28,7 @@ import {
   settingsSchema,
   type AppSettings,
   type ChatConfig,
+  type ContextFilesChange,
   type Wire,
 } from "./state";
 export const client = new SolveoClient({
@@ -52,11 +53,18 @@ export const actions = {
   exportChat: (id: string) =>
     client.result(async () => exportResultSchema.parse(await api.ExportChat(id))),
   revealExport: (name: string) => client.run(() => api.RevealExport(name)),
-  saveConfig: (chatID: string, title: string, config: ChatConfig, revision: number) =>
+  saveConfig: (
+    chatID: string,
+    title: string,
+    config: ChatConfig,
+    revision: number,
+    files?: ContextFilesChange,
+  ) =>
     client.run(
       () =>
         api.SaveChatConfig(
           new app.ConfigInput({
+            ...files,
             chat_id: chatID,
             title,
             config: configSchema.parse(config),

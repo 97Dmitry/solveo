@@ -331,6 +331,8 @@ export namespace app {
 		}
 	}
 	export class ConfigInput {
+	    add_context_files?: chat.ContextFile[];
+	    remove_context_files?: string[];
 	    chat_id: string;
 	    title: string;
 	    config: chat.Config;
@@ -342,6 +344,8 @@ export namespace app {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.add_context_files = this.convertValues(source["add_context_files"], chat.ContextFile);
+	        this.remove_context_files = source["remove_context_files"];
 	        this.chat_id = source["chat_id"];
 	        this.title = source["title"];
 	        this.config = this.convertValues(source["config"], chat.Config);
@@ -365,6 +369,20 @@ export namespace app {
 		    }
 		    return a;
 		}
+	}
+	export class ContextFileView {
+	    name: string;
+	    bytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ContextFileView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.bytes = source["bytes"];
+	    }
 	}
 	export class Controls {
 	    can_submit: boolean;
@@ -809,6 +827,7 @@ export namespace app {
 	    }
 	}
 	export class Snapshot {
+	    context_files: ContextFileView[];
 	    meeting_recording_id: string;
 	    profiles: ProfileView[];
 	    profiles_error: string;
@@ -841,6 +860,7 @@ export namespace app {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.context_files = this.convertValues(source["context_files"], ContextFileView);
 	        this.meeting_recording_id = source["meeting_recording_id"];
 	        this.profiles = this.convertValues(source["profiles"], ProfileView);
 	        this.profiles_error = source["profiles_error"];
@@ -1203,6 +1223,7 @@ export namespace chat {
 	    }
 	}
 	export class Config {
+	    dialogue_type: string;
 	    position: string;
 	    stack: string;
 	    interview_format: string;
@@ -1224,6 +1245,7 @@ export namespace chat {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.dialogue_type = source["dialogue_type"];
 	        this.position = source["position"];
 	        this.stack = source["stack"];
 	        this.interview_format = source["interview_format"];
@@ -1238,6 +1260,20 @@ export namespace chat {
 	        this.detail = source["detail"];
 	        this.model = source["model"];
 	        this.reasoning = source["reasoning"];
+	    }
+	}
+	export class ContextFile {
+	    name: string;
+	    text: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ContextFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.text = source["text"];
 	    }
 	}
 	export class Message {

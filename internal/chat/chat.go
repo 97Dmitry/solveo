@@ -44,6 +44,7 @@ const (
 )
 
 type Config struct {
+	DialogueType     string `json:"dialogue_type"`
 	Position         string `json:"position"`
 	Stack            string `json:"stack"`
 	InterviewFormat  string `json:"interview_format"`
@@ -98,12 +99,15 @@ type Attachment struct {
 	Path string `json:"path"`
 }
 type AnswerRevision struct {
-	Question   questionbuilder.Card `json:"question"`
-	Attempt    Attempt              `json:"attempt"`
-	Superseded bool                 `json:"superseded,omitempty"`
+	Question      questionbuilder.Card `json:"question"`
+	Attempt       Attempt              `json:"attempt"`
+	RequestConfig *Config              `json:"request_config,omitempty"`
+	Superseded    bool                 `json:"superseded,omitempty"`
 }
 
 type Chat struct {
+	AutoSourceChatID   string                    `json:"auto_source_chat_id,omitempty"`
+	ContextFiles       []ContextFile             `json:"context_files,omitempty"`
 	GlobalInstructions string                    `json:"global_instructions"`
 	Version            int                       `json:"version"`
 	ID                 string                    `json:"id"`
@@ -137,7 +141,7 @@ func New() Chat {
 		ProviderID:     "codex",
 		Title:          DefaultTitle,
 		ConfigRevision: 1,
-		Config:         Config{ResponseLanguage: "Русский", CodeLanguage: "auto", Detail: "brief"},
+		Config:         Config{DialogueType: DialogueGeneral, ResponseLanguage: "Русский", CodeLanguage: "auto", Detail: "brief"},
 		Messages:       []Message{},
 		Attachments:    []Attachment{},
 		CreatedAt:      now,

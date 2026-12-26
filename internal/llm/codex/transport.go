@@ -482,19 +482,20 @@ func threadParams(cwd string, cfg chat.Config) map[string]any {
 // turnSpec describes one request. An ephemeral one-off session neither
 // continues nor returns chat state.
 type turnSpec struct {
-	chatID           string
-	instructions     string
-	instructionsHash string
-	state            sessionState
-	purpose          string
-	config           chat.Config
-	threadID         string
-	images           []string
-	prompt           string
-	ephemeral        bool
-	timeout          time.Duration
-	analysis         bool
-	outputSchema     json.RawMessage
+	chatID               string
+	instructions         string
+	instructionsHash     string
+	includesContextFiles bool
+	state                sessionState
+	purpose              string
+	config               chat.Config
+	threadID             string
+	images               []string
+	prompt               string
+	ephemeral            bool
+	timeout              time.Duration
+	analysis             bool
+	outputSchema         json.RawMessage
 }
 
 // run sends one request through the persistent connection.
@@ -506,6 +507,7 @@ func (c *Client) run(ctx context.Context, spec turnSpec, emit func(llm.Event)) (
 	defer func() { c.app.mu.Lock(); c.app.foreground--; c.app.mu.Unlock() }()
 	timeout, threadID, ephemeral := spec.timeout, spec.threadID, spec.ephemeral
 	applied, pending := spec.state.InstructionsHash, spec.state.PendingInstructionsHash
+	contextFilesApplied := spec.state.ContextFilesApplied
 	newThread := threadID == ""
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -518,7 +520,7 @@ func (c *Client) run(ctx context.Context, spec turnSpec, emit func(llm.Event)) (
 		if threadID == "" || ephemeral {
 			return llm.Result{}
 		}
-		state, _ := json.Marshal(sessionState{Version: 2, Transport: transportAppServer, ThreadID: threadID, InstructionsHash: applied, PendingInstructionsHash: pending})
+		state, _ := json.Marshal(sessionState{Version: 2, Transport: transportAppServer, ThreadID: threadID, InstructionsHash: applied, PendingInstructionsHash: pending, ContextFilesApplied: contextFilesApplied})
 		return llm.Result{State: state}
 	}
 
@@ -656,8 +658,11 @@ func (c *Client) run(ctx context.Context, spec turnSpec, emit func(llm.Event)) (
 		}
 	})
 	progress(timingLine(spec.purpose, info, accountReady, threadReady, preparedThreadUsed, result.Timing))
-	if (newThread || updating) && err == nil && result.Status == appserver.StatusCompleted && strings.TrimSpace(result.Text) != "" {
-		applied, pending = spec.instructionsHash, ""
+	if err == nil && result.Status == appserver.StatusCompleted && strings.TrimSpace(result.Text) != "" {
+		if newThread || updating {
+			applied, pending = spec.instructionsHash, ""
+		}
+		contextFilesApplied = contextFilesApplied || spec.includesContextFiles
 	}
 	state := keep()
 	switch {

@@ -22,6 +22,7 @@ type Descriptor struct {
 }
 type Image struct{ ID, Path string }
 type Request struct {
+	ContextFiles []chat.ContextFile
 	// ChatID identifies the local conversation for optional background preparation.
 	ChatID             string
 	GlobalInstructions string
