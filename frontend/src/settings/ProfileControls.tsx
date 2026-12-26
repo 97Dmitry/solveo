@@ -154,7 +154,7 @@ export function ProfileControls({
     }
   };
   return (
-    <section className="profile-controls" aria-label="Профили подготовки интервью">
+    <section className="profile-controls" aria-label="Профили преднастройки">
       {snapshot.profiles_error && <p role="alert">{snapshot.profiles_error}</p>}
       <div className="profile-row">
         <label>

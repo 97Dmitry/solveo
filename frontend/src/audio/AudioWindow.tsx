@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { audioWindow, type AudioWindowView } from "../bridge/wails";
-import type { QuestionCommand } from "../bridge/state";
-import { IconButton } from "../ui/Button";
+import type { QuestionCommand, QuestionState } from "../bridge/state";
+import { autoAnswersStatus } from "../ui/autoAnswersStatus";
+import { Button, IconButton } from "../ui/Button";
 import type { AudioActions } from "./actions";
 import { AudioAlerts } from "./AudioAlerts";
 import { AudioHistory } from "./AudioHistory";
@@ -16,24 +17,58 @@ import { RecognitionSettings } from "./RecognitionSettings";
 import { needsSetup } from "./readiness";
 import { SessionControls } from "./SessionControls";
 
-type Tab = "live" | "history" | "dictionary" | "settings";
+import { Meetings } from "./Meetings";
+import { emptyMeetingState } from "../bridge/meeting-state";
+
+type Tab = "live" | "history" | "dictionary" | "settings" | "meetings";
 const isTab = (value: string): value is Tab =>
-  value === "live" || value === "history" || value === "dictionary" || value === "settings";
+  value === "meetings" ||
+  value === "live" ||
+  value === "history" ||
+  value === "dictionary" ||
+  value === "settings";
 
 export function AudioWindow() {
   const [tab, setTab] = useState<Tab>("live");
   const [view, setView] = useState<AudioWindowView | null>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const settingsTab = useRef<HTMLButtonElement>(null);
+  const focusSettings = useRef(false);
+  const question = useCallback(async (command: QuestionCommand) => {
+    setPending(true);
+    try {
+      await audioWindow.execute({ name: "question", question: command });
+    } finally {
+      setPending(false);
+    }
+  }, []);
+  const requestCatalog = useCallback(
+    (view: QuestionState) => {
+      if (view.available && view.models.length === 0)
+        void question(questionCommand(view, "models")).catch((error: unknown) =>
+          setError(String(error)),
+        );
+    },
+    [question],
+  );
   useEffect(() => {
     let stopped = false;
     let ready = false;
+    let settingsVersion = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
       try {
         const next = await audioWindow.state();
         if (stopped) return;
         setView(next);
+        const version = next.settings_version ?? 0;
+        if (version > settingsVersion) {
+          settingsVersion = version;
+          focusSettings.current = true;
+          setTab("settings");
+          requestCatalog(next.question);
+        }
         document.documentElement.dataset["theme"] = next.theme;
         document.documentElement.style.setProperty("--ui-scale", String(next.ui_scale / 100));
         if (!ready) {
@@ -55,7 +90,13 @@ export function AudioWindow() {
       stopped = true;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, []);
+  }, [requestCatalog]);
+  useLayoutEffect(() => {
+    if (tab === "settings" && focusSettings.current) {
+      focusSettings.current = false;
+      settingsTab.current?.focus({ preventScroll: true });
+    }
+  }, [tab, view?.settings_version]);
   const execute = useCallback(
     async (
       name: string,
@@ -80,14 +121,6 @@ export function AudioWindow() {
     },
     [],
   );
-  const question = useCallback(async (command: QuestionCommand) => {
-    setPending(true);
-    try {
-      await audioWindow.execute({ name: "question", question: command });
-    } finally {
-      setPending(false);
-    }
-  }, []);
   const refresh = useCallback(() => void execute("refresh"), [execute]);
   if (!view)
     return (
@@ -120,9 +153,7 @@ export function AudioWindow() {
   // Opening settings is the explicit action that requests the builder's model catalog.
   const open = (next: Tab) => {
     setTab(next);
-    const q = view.question;
-    if (next === "settings" && active !== "settings" && q.available && q.models.length === 0)
-      void question(questionCommand(q, "models")).catch((e: unknown) => setError(String(e)));
+    if (next === "settings" && active !== "settings") requestCatalog(view.question);
   };
   return (
     <main className="audio-window">
@@ -131,6 +162,20 @@ export function AudioWindow() {
           <p className="audio-window-chat" title={chatTitle}>
             Чат: {chatTitle}
           </p>
+          <div className="audio-answers-entry">
+            <Button
+              className="small"
+              disabled={pending}
+              onClick={() => void execute("showAnswers")}
+            >
+              Автоответы
+            </Button>
+            {view.auto_answers_state && (
+              <span className="audio-answers-state" role="status">
+                {autoAnswersStatus[view.auto_answers_state]}
+              </span>
+            )}
+          </div>
           <IconButton
             label={view.docked ? "Открепить" : "Прикрепить слева"}
             disabled={pending}
@@ -143,7 +188,10 @@ export function AudioWindow() {
         </div>
         <SessionControls
           audio={view.audio}
-          disabled={disabled}
+          disabled={
+            pending ||
+            (!view.audio.listening && (view.disabled || Boolean(view.meetings?.recording_id)))
+          }
           actions={actions}
           onSetup={() => open("settings")}
         />
@@ -161,6 +209,12 @@ export function AudioWindow() {
             Эфир
             {view.audio.listening && <span className="tab-dot listening" aria-hidden="true" />}
           </Tabs.Trigger>
+          <Tabs.Trigger className="audio-tab" value="meetings">
+            Встречи
+            {view.meetings?.recording_id && (
+              <span className="tab-dot listening" aria-label="идёт запись встречи" />
+            )}
+          </Tabs.Trigger>
           {history && (
             <Tabs.Trigger className="audio-tab" value="history">
               История
@@ -169,7 +223,7 @@ export function AudioWindow() {
           <Tabs.Trigger className="audio-tab" value="dictionary">
             Словарь
           </Tabs.Trigger>
-          <Tabs.Trigger className="audio-tab" value="settings">
+          <Tabs.Trigger className="audio-tab" value="settings" ref={settingsTab}>
             Настройки
             {needsSetup(view.audio) && (
               <span className="tab-dot attention" aria-label="требуется настройка" />
@@ -198,6 +252,18 @@ export function AudioWindow() {
             canSend={!disabled && view.can_send}
             sendHotkey={view.send_hotkey}
             actions={actions}
+          />
+        </Tabs.Content>
+        <Tabs.Content
+          className="audio-tab-panel settings"
+          value="meetings"
+          forceMount
+          hidden={active !== "meetings"}
+        >
+          <Meetings
+            state={view.meetings ?? emptyMeetingState}
+            listening={view.audio.listening}
+            active={active === "meetings"}
           />
         </Tabs.Content>
         {history && (

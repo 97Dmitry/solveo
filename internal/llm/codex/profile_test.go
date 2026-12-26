@@ -11,6 +11,7 @@ import (
 func TestInterviewFieldsInBothRequestInstructions(t *testing.T) {
 	c := &Client{}
 	cfg := chat.New().Config
+	cfg.DialogueType = chat.DialogueInterview
 	cfg.Position, cfg.Stack, cfg.InterviewFormat, cfg.Experience = "Backend", "Go SQL", "Design", "Built billing"
 	for _, purpose := range []string{"", chat.AnswerApproach, chat.AnswerSolution} {
 		text := c.instructions(llm.Request{Config: cfg, Purpose: purpose, GlobalInstructions: "GLOBAL"})

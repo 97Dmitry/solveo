@@ -2,8 +2,10 @@ package history
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/97Dmitry/solveo/internal/chat"
+	"github.com/97Dmitry/solveo/internal/questionbuilder"
 )
 
 func validStatus(status string) bool {
@@ -17,7 +19,14 @@ func validateDocument(c chat.Chat) error {
 	if !chat.ValidGlobalInstructions(c.GlobalInstructions) {
 		return errors.New("в архиве некорректные общие инструкции")
 	}
-	if !idPattern.MatchString(c.ID) || c.ProviderID == "" || c.ConfigRevision == 0 {
+	if err := chat.ValidateContextFiles(c.ContextFiles); err != nil {
+		return err
+	}
+	if !chat.ValidDialogueType(c.Config.DialogueType) {
+		return errors.New("в архиве некорректный тип диалога")
+	}
+	if !idPattern.MatchString(c.ID) || (c.AutoSourceChatID != "" && !idPattern.MatchString(c.AutoSourceChatID)) ||
+		c.ProviderID == "" || c.ConfigRevision == 0 {
 		return errors.New("повреждены метаданные чата")
 	}
 	switch c.Config.Detail {
@@ -35,6 +44,9 @@ func validateDocument(c chat.Chat) error {
 	messages := map[string]chat.Message{}
 	attempts := map[string]bool{}
 	for _, m := range c.Messages {
+		if m.RequestConfig != nil && !chat.ValidDialogueType(m.RequestConfig.DialogueType) {
+			return errors.New("в архиве некорректный тип диалога запроса")
+		}
 		target := messages[m.ReplyToID]
 		if (m.ReplyToID != "" && m.Role != chat.RoleUser) || !chat.ValidReference([]chat.Message{target}, m.ReplyToID, m.ReplyToKind) {
 			return errors.New("в архиве некорректная ссылка на ответ")
@@ -76,6 +88,20 @@ func validateDocument(c chat.Chat) error {
 			}
 			attempts[a.ID] = true
 		}
+	}
+	for id, revision := range c.AnswerRevisions {
+		target := messages[id]
+		a := revision.Attempt
+		q := revision.Question
+		if revision.RequestConfig != nil && chat.ValidateConfig(*revision.RequestConfig) != nil {
+			return errors.New("в архиве некорректная преднастройка уточнения")
+		}
+		if target.Role != chat.RoleUser || target.Question == nil || !idPattern.MatchString(a.ID) || attempts[a.ID] ||
+			!validStatus(a.Status) || a.Status == chat.StatusComplete || !q.Refinement || q.Origin != questionbuilder.OriginAutomatic ||
+			(revision.Superseded && a.Status != chat.StatusCanceled) || strings.TrimSpace(q.Text) == "" || questionbuilder.ValidateSources(q.Sources) != nil {
+			return errors.New("в архиве некорректная попытка пересмотра ответа")
+		}
+		attempts[a.ID] = true
 	}
 	return nil
 }

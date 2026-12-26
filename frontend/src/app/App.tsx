@@ -219,9 +219,13 @@ export default function App() {
           </IconButton>
           <IconButton
             label={
-              state.audio.listening ? "Распознавание речи (идёт запись)" : "Распознавание речи"
+              s.meeting_recording_id
+                ? "Идёт запись встречи"
+                : state.audio.listening
+                  ? "Распознавание речи (идёт запись)"
+                  : "Распознавание речи"
             }
-            className={`audio-toggle ${state.audio.listening ? "recording" : ""}`}
+            className={`audio-toggle ${state.audio.listening || s.meeting_recording_id ? "recording" : ""}`}
             onClick={() => void actions.showAudioWindow()}
           >
             <Mic size={17} />
@@ -465,6 +469,7 @@ export default function App() {
           {panel === "configuration" && (
             <ChatSettings
               loadModels={loadModels}
+              saveError={error}
               busy={state.working}
               profileActions={{
                 save: actions.saveProfile,
@@ -475,8 +480,8 @@ export default function App() {
               key={`${s.active_chat_id}:${s.config_revision}`}
               snapshot={s}
               onClose={close}
-              onSave={(title, config) =>
-                actions.saveConfig(s.active_chat_id, title, config, s.config_revision)
+              onSave={(title, config, files) =>
+                actions.saveConfig(s.active_chat_id, title, config, s.config_revision, files)
               }
             />
           )}

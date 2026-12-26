@@ -1,9 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import type { ChatConfig, Model, Snapshot } from "../bridge/state";
+import type { ChatConfig, ContextFilesChange, Model, Snapshot } from "../bridge/state";
 import { configSchema, errorText } from "../bridge/state";
 import { RefreshCw } from "lucide-react";
 import { Button } from "../ui/Button";
 import { ProfileControls, type ProfileActions } from "./ProfileControls";
+import { ChatContextFiles, type ContextFileEntry } from "./ChatContextFiles";
+
+const dialogueLabels = {
+  general: "Общий",
+  interview: "Собеседование",
+  defense: "Защита работы",
+  programming: "Программирование",
+} satisfies Record<Exclude<ChatConfig["dialogue_type"], "">, string>;
 
 const responseLanguages = [
   "Русский",
@@ -147,12 +155,14 @@ export function ChatSettings({
   onClose,
   loadModels,
   profileActions,
+  saveError,
   busy = false,
 }: {
   profileActions?: ProfileActions;
   busy?: boolean;
+  saveError?: string;
   snapshot: Snapshot;
-  onSave: (title: string, config: ChatConfig) => Promise<boolean>;
+  onSave: (title: string, config: ChatConfig, files?: ContextFilesChange) => Promise<boolean>;
   onClose: () => void;
   loadModels: () => Promise<Model[]>;
 }) {
@@ -167,8 +177,11 @@ export function ChatSettings({
   const [form, setForm] = useState(snapshot.config);
   const [formBaseline, setFormBaseline] = useState(snapshot.config);
   const [saving, setSaving] = useState(false);
+  const [readingFiles, setReadingFiles] = useState(false);
+  const [contextFiles, setContextFiles] = useState<ContextFileEntry[]>(snapshot.context_files);
   const [profileBusy, setProfileBusy] = useState(false);
   const [error, setError] = useState("");
+  const [saveFailed, setSaveFailed] = useState(false);
   const [catalog, setCatalog] = useState<Catalog>({ status: "loading" });
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -201,6 +214,21 @@ export function ChatSettings({
     (!unavailable(cfg.model, cfg.reasoning) &&
       (!cfg.parallel_answers || !unavailable(cfg.fast_model, cfg.fast_reasoning)));
   const disabled = saving || profileBusy || busy;
+  const lockedFiles = snapshot.messages.length > 0;
+  const changedFiles = {
+    add_context_files: contextFiles.flatMap((file) =>
+      "text" in file ? [{ name: file.name, text: file.text }] : [],
+    ),
+    remove_context_files: snapshot.context_files
+      .filter(
+        (saved) => !contextFiles.some((file) => file.name === saved.name && !("text" in file)),
+      )
+      .map((file) => file.name),
+  };
+  const filesDirty =
+    changedFiles.add_context_files.length + changedFiles.remove_context_files.length > 0;
+  const interviewFields = form.dialogue_type === "" || form.dialogue_type === "interview";
+  const codeLanguage = interviewFields || form.dialogue_type === "programming";
   const invalidSelection =
     catalog.status === "ready" &&
     (unavailable(form.model, form.reasoning) ||
@@ -212,17 +240,23 @@ export function ChatSettings({
       className="settings-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (invalidSelection || disabled) return;
+        if (invalidSelection || disabled || readingFiles || (filesDirty && lockedFiles)) return;
+        setError("");
+        setSaveFailed(false);
         const parsed = configSchema.safeParse(form);
         if (!parsed.success) {
           setError("Проверьте параметры ответа");
           return;
         }
         setSaving(true);
-        void onSave(title, parsed.data).then((ok) => {
+        const result = filesDirty
+          ? onSave(title, parsed.data, changedFiles)
+          : onSave(title, parsed.data);
+        void result.then((ok) => {
           if (!mounted.current) return;
           setSaving(false);
           if (ok) onClose();
+          else setSaveFailed(true);
         });
       }}
     >
@@ -235,9 +269,11 @@ export function ChatSettings({
           config={form}
           dirty={JSON.stringify(form) !== JSON.stringify(formBaseline)}
           navigationDirty={
-            JSON.stringify(form) !== JSON.stringify(formBaseline) || title !== snapshot.title
+            JSON.stringify(form) !== JSON.stringify(formBaseline) ||
+            title !== snapshot.title ||
+            filesDirty
           }
-          disabled={disabled || !snapshot.controls.can_switch}
+          disabled={disabled || readingFiles || !snapshot.controls.can_switch}
           actions={profileActions}
           onLoad={(config) => {
             setForm(config);
@@ -252,42 +288,63 @@ export function ChatSettings({
         Название чата
         <input value={title} maxLength={160} onChange={(event) => setTitle(event.target.value)} />
       </label>
-      <div className="form-row">
-        <label>
-          Позиция
-          <input value={form.position} onChange={(e) => change("position", e.target.value)} />
-        </label>
-        <label>
-          Стек
-          <input value={form.stack} onChange={(e) => change("stack", e.target.value)} />
-        </label>
-      </div>
       <label>
-        Формат интервью
-        <input
-          value={form.interview_format}
-          onChange={(e) => change("interview_format", e.target.value)}
-        />
+        Тип диалога
+        <select
+          value={form.dialogue_type}
+          onChange={(event) => {
+            const parsed = configSchema.shape.dialogue_type.safeParse(event.target.value);
+            if (parsed.success) change("dialogue_type", parsed.data);
+          }}
+        >
+          {form.dialogue_type === "" && <option value="">Собеседование (прежний формат)</option>}
+          {Object.entries(dialogueLabels).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
       </label>
-      <label>
-        Реальный опыт и проекты / текст резюме
-        <textarea
-          rows={6}
-          value={form.experience}
-          placeholder="Вставьте текст резюме или опишите свой реальный опыт и проекты."
-          onChange={(e) => change("experience", e.target.value)}
-        />
-      </label>
-      <p className="form-intro">
-        Только ваши реальные факты. Без них помощник уточнит опыт или даст явно обозначенную
-        заготовку.
-      </p>
+      {interviewFields && (
+        <>
+          <div className="form-row">
+            <label>
+              Позиция
+              <input value={form.position} onChange={(e) => change("position", e.target.value)} />
+            </label>
+            <label>
+              Стек
+              <input value={form.stack} onChange={(e) => change("stack", e.target.value)} />
+            </label>
+          </div>
+          <label>
+            Формат интервью
+            <input
+              value={form.interview_format}
+              onChange={(e) => change("interview_format", e.target.value)}
+            />
+          </label>
+          <label>
+            Реальный опыт и проекты / текст резюме
+            <textarea
+              rows={6}
+              value={form.experience}
+              placeholder="Вставьте текст резюме или опишите свой реальный опыт и проекты."
+              onChange={(e) => change("experience", e.target.value)}
+            />
+          </label>
+          <p className="form-intro">
+            Только ваши реальные факты. Без них помощник уточнит опыт или даст явно обозначенную
+            заготовку.
+          </p>
+        </>
+      )}
       <label>
         Что будет происходить
         <textarea
           rows={4}
           value={form.context}
-          placeholder="Собеседование на Go-разработчика. Буду присылать задачи на код, вопросы по Go и SQL…"
+          placeholder="Опишите тему, участников и цель разговора."
           onChange={(event) => change("context", event.target.value)}
         />
       </label>
@@ -296,10 +353,32 @@ export function ChatSettings({
         <textarea
           rows={3}
           value={form.instructions}
-          placeholder="Сначала решение, затем короткое объяснение. Для кода укажи сложность."
+          placeholder="Укажите, какие детали важны и в каком формате нужен ответ."
           onChange={(event) => change("instructions", event.target.value)}
         />
       </label>
+      <ChatContextFiles
+        files={lockedFiles ? snapshot.context_files : contextFiles}
+        locked={lockedFiles}
+        disabled={disabled || !snapshot.controls.can_edit_config}
+        onChange={setContextFiles}
+        onBusy={setReadingFiles}
+      />
+      {lockedFiles && filesDirty && (
+        <div>
+          <p role="alert">
+            Чат уже начался. Чтобы сохранить остальные поля, сбросьте несохранённые изменения списка
+            файлов.
+          </p>
+          <Button
+            className="small"
+            disabled={disabled || readingFiles}
+            onClick={() => setContextFiles(snapshot.context_files)}
+          >
+            Сбросить изменения списка
+          </Button>
+        </div>
+      )}
       <div className="form-row">
         <label>
           Язык ответа
@@ -310,15 +389,17 @@ export function ChatSettings({
             onChange={(value) => change("response_language", value)}
           />
         </label>
-        <label>
-          Язык кода
-          <LanguageSelect
-            value={form.code_language}
-            options={codeLanguages}
-            automatic="Как в задании"
-            onChange={(value) => change("code_language", value)}
-          />
-        </label>
+        {codeLanguage && (
+          <label>
+            Язык кода
+            <LanguageSelect
+              value={form.code_language}
+              options={codeLanguages}
+              automatic="Как в задании"
+              onChange={(value) => change("code_language", value)}
+            />
+          </label>
+        )}
       </div>
       <label>
         Подробность
@@ -415,13 +496,24 @@ export function ChatSettings({
       )}
       <div className="form-footer">
         {error && <p role="alert">{error}</p>}
+        {saveFailed && (
+          <p role="alert">
+            {saveError || "Не удалось сохранить преднастройку. Изменения остались в форме."}
+          </p>
+        )}
         <Button onClick={onClose} disabled={disabled}>
           Отмена
         </Button>
         <Button
           type="submit"
           className="primary"
-          disabled={disabled || invalidSelection || !snapshot.controls.can_edit_config}
+          disabled={
+            disabled ||
+            invalidSelection ||
+            readingFiles ||
+            (filesDirty && lockedFiles) ||
+            !snapshot.controls.can_edit_config
+          }
         >
           {saving ? "Сохраняю…" : "Сохранить преднастройку"}
         </Button>

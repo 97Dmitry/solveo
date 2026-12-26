@@ -35,12 +35,14 @@ export function audioFixture(): AudioState {
 export function snapshotFixture(): Snapshot {
   return {
     profiles: [],
+    context_files: [],
     profiles_error: "",
     revision: 1,
     active_chat_id: "first",
     title: "Новый чат",
     provider_id: "codex",
     config: {
+      dialogue_type: "",
       position: "",
       stack: "",
       interview_format: "",
@@ -103,6 +105,7 @@ export function snapshotFixture(): Snapshot {
     login: { id: "", url: "", code: "", state: "", error: "" },
     work_error: "",
     recovered: [],
+    meeting_recording_id: "",
     hotkey_errors: {},
     diagnostics: { available: true, crash_notice: false },
   };
@@ -117,6 +120,7 @@ export function questionFixture(): import("./state").QuestionState {
     previous_question_id: "",
     chat_id: "chat",
     enabled: false,
+    automatic: false,
     status: "waiting",
     error: "",
     can_send: false,

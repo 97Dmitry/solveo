@@ -222,7 +222,117 @@ export namespace app {
 		    return a;
 		}
 	}
+	export class AutoAnswerDetail {
+	    session_id: string;
+	    id: string;
+	    question: string;
+	    text: string;
+	    error: string;
+	    status: string;
+	    revision: string;
+	    saved_answer: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AutoAnswerDetail(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.session_id = source["session_id"];
+	        this.id = source["id"];
+	        this.question = source["question"];
+	        this.text = source["text"];
+	        this.error = source["error"];
+	        this.status = source["status"];
+	        this.revision = source["revision"];
+	        this.saved_answer = source["saved_answer"];
+	    }
+	}
+	export class AutoAnswerItem {
+	    id: string;
+	    question: string;
+	    status: string;
+	    revised: boolean;
+	    revision: string;
+	    revision_attempt: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AutoAnswerItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.question = source["question"];
+	        this.status = source["status"];
+	        this.revised = source["revised"];
+	        this.revision = source["revision"];
+	        this.revision_attempt = source["revision_attempt"];
+	    }
+	}
+	export class AutoAnswerSession {
+	    id: string;
+	    title: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AutoAnswerSession(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	    }
+	}
+	export class AutoAnswersView {
+	    session_id: string;
+	    running: boolean;
+	    state: string;
+	    setup_hint?: string;
+	    available: boolean;
+	    busy: boolean;
+	    error: string;
+	    items: AutoAnswerItem[];
+	    sessions: AutoAnswerSession[];
+	
+	    static createFrom(source: any = {}) {
+	        return new AutoAnswersView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.session_id = source["session_id"];
+	        this.running = source["running"];
+	        this.state = source["state"];
+	        this.setup_hint = source["setup_hint"];
+	        this.available = source["available"];
+	        this.busy = source["busy"];
+	        this.error = source["error"];
+	        this.items = this.convertValues(source["items"], AutoAnswerItem);
+	        this.sessions = this.convertValues(source["sessions"], AutoAnswerSession);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class ConfigInput {
+	    add_context_files?: chat.ContextFile[];
+	    remove_context_files?: string[];
 	    chat_id: string;
 	    title: string;
 	    config: chat.Config;
@@ -234,6 +344,8 @@ export namespace app {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.add_context_files = this.convertValues(source["add_context_files"], chat.ContextFile);
+	        this.remove_context_files = source["remove_context_files"];
 	        this.chat_id = source["chat_id"];
 	        this.title = source["title"];
 	        this.config = this.convertValues(source["config"], chat.Config);
@@ -257,6 +369,20 @@ export namespace app {
 		    }
 		    return a;
 		}
+	}
+	export class ContextFileView {
+	    name: string;
+	    bytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ContextFileView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.bytes = source["bytes"];
+	    }
 	}
 	export class Controls {
 	    can_submit: boolean;
@@ -424,6 +550,26 @@ export namespace app {
 	        this.error = source["error"];
 	    }
 	}
+	export class MeetingCommand {
+	    action: string;
+	    id: string;
+	    title: string;
+	    tracks: string[];
+	    partial: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new MeetingCommand(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.action = source["action"];
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.tracks = source["tracks"];
+	        this.partial = source["partial"];
+	    }
+	}
 	export class Operation {
 	    id: string;
 	    kind: string;
@@ -553,6 +699,7 @@ export namespace app {
 	    text: string;
 	    sources: questionbuilder.Segment[];
 	    previous_question_id: string;
+	    refinement?: boolean;
 	    chat_id: string;
 	    enabled: boolean;
 	    status: string;
@@ -563,6 +710,7 @@ export namespace app {
 	    editing: boolean;
 	    unincluded: boolean;
 	    revision: number;
+	    automatic: boolean;
 	    available: boolean;
 	    model: string;
 	    reasoning: string;
@@ -580,6 +728,7 @@ export namespace app {
 	        this.text = source["text"];
 	        this.sources = this.convertValues(source["sources"], questionbuilder.Segment);
 	        this.previous_question_id = source["previous_question_id"];
+	        this.refinement = source["refinement"];
 	        this.chat_id = source["chat_id"];
 	        this.enabled = source["enabled"];
 	        this.status = source["status"];
@@ -590,6 +739,7 @@ export namespace app {
 	        this.editing = source["editing"];
 	        this.unincluded = source["unincluded"];
 	        this.revision = source["revision"];
+	        this.automatic = source["automatic"];
 	        this.available = source["available"];
 	        this.model = source["model"];
 	        this.reasoning = source["reasoning"];
@@ -677,6 +827,8 @@ export namespace app {
 	    }
 	}
 	export class Snapshot {
+	    context_files: ContextFileView[];
+	    meeting_recording_id: string;
 	    profiles: ProfileView[];
 	    profiles_error: string;
 	    revision: number;
@@ -708,6 +860,8 @@ export namespace app {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.context_files = this.convertValues(source["context_files"], ContextFileView);
+	        this.meeting_recording_id = source["meeting_recording_id"];
 	        this.profiles = this.convertValues(source["profiles"], ProfileView);
 	        this.profiles_error = source["profiles_error"];
 	        this.revision = source["revision"];
@@ -874,6 +1028,7 @@ export namespace audiohistory {
 export namespace audiowindow {
 	
 	export class Command {
+	    meeting?: app.MeetingCommand;
 	    question?: app.QuestionCommand;
 	    name: string;
 	    provider?: string;
@@ -882,6 +1037,7 @@ export namespace audiowindow {
 	    text?: string;
 	    chat_id?: string;
 	    phrases?: string[];
+	    answer_revision?: string;
 	    diagnostic?: app.RendererError;
 	
 	    static createFrom(source: any = {}) {
@@ -890,6 +1046,7 @@ export namespace audiowindow {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.meeting = this.convertValues(source["meeting"], app.MeetingCommand);
 	        this.question = this.convertValues(source["question"], app.QuestionCommand);
 	        this.name = source["name"];
 	        this.provider = source["provider"];
@@ -898,6 +1055,7 @@ export namespace audiowindow {
 	        this.text = source["text"];
 	        this.chat_id = source["chat_id"];
 	        this.phrases = source["phrases"];
+	        this.answer_revision = source["answer_revision"];
 	        this.diagnostic = this.convertValues(source["diagnostic"], app.RendererError);
 	    }
 	
@@ -919,7 +1077,41 @@ export namespace audiowindow {
 		    return a;
 		}
 	}
+	export class MeetingList {
+	    items: meeting.Info[];
+	    notice: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new MeetingList(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.items = this.convertValues(source["items"], meeting.Info);
+	        this.notice = source["notice"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class View {
+	    answers?: app.AutoAnswersView;
+	    meetings: meeting.State;
 	    question: app.QuestionView;
 	    docked: boolean;
 	    window_error: string;
@@ -932,6 +1124,8 @@ export namespace audiowindow {
 	    theme: string;
 	    ui_scale: number;
 	    show_version: number;
+	    settings_version?: number;
+	    auto_answers_state?: string;
 	    dictionary: string[];
 	    send_hotkey: string;
 	
@@ -941,6 +1135,8 @@ export namespace audiowindow {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.answers = this.convertValues(source["answers"], app.AutoAnswersView);
+	        this.meetings = this.convertValues(source["meetings"], meeting.State);
 	        this.question = this.convertValues(source["question"], app.QuestionView);
 	        this.docked = source["docked"];
 	        this.window_error = source["window_error"];
@@ -953,6 +1149,8 @@ export namespace audiowindow {
 	        this.theme = source["theme"];
 	        this.ui_scale = source["ui_scale"];
 	        this.show_version = source["show_version"];
+	        this.settings_version = source["settings_version"];
+	        this.auto_answers_state = source["auto_answers_state"];
 	        this.dictionary = source["dictionary"];
 	        this.send_hotkey = source["send_hotkey"];
 	    }
@@ -1025,6 +1223,7 @@ export namespace chat {
 	    }
 	}
 	export class Config {
+	    dialogue_type: string;
 	    position: string;
 	    stack: string;
 	    interview_format: string;
@@ -1046,6 +1245,7 @@ export namespace chat {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.dialogue_type = source["dialogue_type"];
 	        this.position = source["position"];
 	        this.stack = source["stack"];
 	        this.interview_format = source["interview_format"];
@@ -1060,6 +1260,20 @@ export namespace chat {
 	        this.detail = source["detail"];
 	        this.model = source["model"];
 	        this.reasoning = source["reasoning"];
+	    }
+	}
+	export class ContextFile {
+	    name: string;
+	    text: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ContextFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.text = source["text"];
 	    }
 	}
 	export class Message {
@@ -1261,6 +1475,302 @@ export namespace llm {
 
 }
 
+export namespace meeting {
+	
+	export class Item {
+	    text: string;
+	    owner: string;
+	    deadline: string;
+	    sources: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Item(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.text = source["text"];
+	        this.owner = source["owner"];
+	        this.deadline = source["deadline"];
+	        this.sources = source["sources"];
+	    }
+	}
+	export class Summary {
+	    overview: string;
+	    topics: string[];
+	    decisions: Item[];
+	    tasks: Item[];
+	    questions: string[];
+	    partial: boolean;
+	    revision: number;
+	    model: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Summary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.overview = source["overview"];
+	        this.topics = source["topics"];
+	        this.decisions = this.convertValues(source["decisions"], Item);
+	        this.tasks = this.convertValues(source["tasks"], Item);
+	        this.questions = source["questions"];
+	        this.partial = source["partial"];
+	        this.revision = source["revision"];
+	        this.model = source["model"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Segment {
+	    id: string;
+	    track: string;
+	    part: string;
+	    speaker: string;
+	    start: number;
+	    end: number;
+	    text: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Segment(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.track = source["track"];
+	        this.part = source["part"];
+	        this.speaker = source["speaker"];
+	        this.start = source["start"];
+	        this.end = source["end"];
+	        this.text = source["text"];
+	    }
+	}
+	export class Part {
+	    file: string;
+	    track: string;
+	    rate: number;
+	    offset: number;
+	    samples: number;
+	    complete: boolean;
+	    transcribed: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Part(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.file = source["file"];
+	        this.track = source["track"];
+	        this.rate = source["rate"];
+	        this.offset = source["offset"];
+	        this.samples = source["samples"];
+	        this.complete = source["complete"];
+	        this.transcribed = source["transcribed"];
+	    }
+	}
+	export class Document {
+	    id: string;
+	    chat_id: string;
+	    title: string;
+	    // Go type: time
+	    started_at: any;
+	    // Go type: time
+	    ended_at: any;
+	    status: string;
+	    error: string;
+	    duration: number;
+	    bytes: number;
+	    revision: number;
+	    version: number;
+	    tracks: string[];
+	    parts: Part[];
+	    segments: Segment[];
+	    summary?: Summary;
+	    leaves: Record<string, Summary>;
+	
+	    static createFrom(source: any = {}) {
+	        return new Document(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.chat_id = source["chat_id"];
+	        this.title = source["title"];
+	        this.started_at = this.convertValues(source["started_at"], null);
+	        this.ended_at = this.convertValues(source["ended_at"], null);
+	        this.status = source["status"];
+	        this.error = source["error"];
+	        this.duration = source["duration"];
+	        this.bytes = source["bytes"];
+	        this.revision = source["revision"];
+	        this.version = source["version"];
+	        this.tracks = source["tracks"];
+	        this.parts = this.convertValues(source["parts"], Part);
+	        this.segments = this.convertValues(source["segments"], Segment);
+	        this.summary = this.convertValues(source["summary"], Summary);
+	        this.leaves = this.convertValues(source["leaves"], Summary, true);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Info {
+	    id: string;
+	    chat_id: string;
+	    title: string;
+	    // Go type: time
+	    started_at: any;
+	    // Go type: time
+	    ended_at: any;
+	    status: string;
+	    error: string;
+	    duration: number;
+	    bytes: number;
+	    revision: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Info(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.chat_id = source["chat_id"];
+	        this.title = source["title"];
+	        this.started_at = this.convertValues(source["started_at"], null);
+	        this.ended_at = this.convertValues(source["ended_at"], null);
+	        this.status = source["status"];
+	        this.error = source["error"];
+	        this.duration = source["duration"];
+	        this.bytes = source["bytes"];
+	        this.revision = source["revision"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	export class PausedOperation {
+	    id: string;
+	    kind: string;
+	    partial: boolean;
+	    retry_at: string;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PausedOperation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.kind = source["kind"];
+	        this.partial = source["partial"];
+	        this.retry_at = source["retry_at"];
+	        this.reason = source["reason"];
+	    }
+	}
+	
+	export class State {
+	    paused?: PausedOperation;
+	    recording_id: string;
+	    processing_id: string;
+	    stage: string;
+	    completed: number;
+	    total: number;
+	    error: string;
+	    notice: string;
+	    revision: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new State(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.paused = this.convertValues(source["paused"], PausedOperation);
+	        this.recording_id = source["recording_id"];
+	        this.processing_id = source["processing_id"];
+	        this.stage = source["stage"];
+	        this.completed = source["completed"];
+	        this.total = source["total"];
+	        this.error = source["error"];
+	        this.notice = source["notice"];
+	        this.revision = source["revision"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace questionbuilder {
 	
 	export class Segment {
@@ -1292,6 +1802,7 @@ export namespace questionbuilder {
 	    text: string;
 	    sources: Segment[];
 	    previous_question_id: string;
+	    refinement?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Card(source);
@@ -1305,6 +1816,7 @@ export namespace questionbuilder {
 	        this.text = source["text"];
 	        this.sources = this.convertValues(source["sources"], Segment);
 	        this.previous_question_id = source["previous_question_id"];
+	        this.refinement = source["refinement"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
