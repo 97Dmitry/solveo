@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, MessageSquare, Pin, PinOff, Plus, Search, Trash2, X } from "lucide-react";
 import {
   errorText,
@@ -47,32 +47,42 @@ export function HistoryDrawer({
   search: (query: string) => Promise<SearchHit[]>;
 }) {
   const [query, setQuery] = useState("");
-  // Results of the latest finished search; ignored once the field is cleared.
-  const [found, setFound] = useState<{ hits: SearchHit[] | null; error: string }>({
-    hits: null,
-    error: "",
-  });
+  const [found, setFound] = useState<{
+    query: string;
+    historyKey: string;
+    hits: SearchHit[];
+    error: string;
+  } | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
-  const [confirming, setConfirming] = useState(false);
+  const [confirmation, setConfirmation] = useState<{
+    ids: string[];
+    title: string;
+    historyKey: string;
+  } | null>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const returnFocus = useRef<HTMLButtonElement | null>(null);
   const [report, setReport] = useState<DeleteResult | null>(null);
   const [exported, setExported] = useState<ExportResult | null>(null);
   const canChange = snapshot.controls.can_switch && !busy;
   // Results are refreshed when the history changes (deletion, rename, new answers).
-  const historyKey = snapshot.history.map((h) => `${h.id}:${h.updated_at}:${h.pinned}`).join("|");
+  const historyKey = JSON.stringify(snapshot.history);
   const trimmed = query.trim();
-  const hits = trimmed === "" ? null : found.hits;
-  const searchError = trimmed === "" ? "" : found.error;
+  const fresh = found?.query === trimmed && found.historyKey === historyKey;
+  const searching = trimmed !== "" && !fresh;
+  const hits = trimmed === "" ? null : fresh ? found.hits : [];
+  const searchError = fresh ? found.error : "";
   useEffect(() => {
     if (trimmed === "") return;
     let live = true;
     const timer = setTimeout(() => {
       search(trimmed).then(
         (result) => {
-          if (live) setFound({ hits: result, error: "" });
+          if (live) setFound({ query: trimmed, historyKey, hits: result, error: "" });
         },
         (error: unknown) => {
-          if (live) setFound((f) => ({ ...f, error: errorText(error) }));
+          if (live) setFound({ query: trimmed, historyKey, hits: [], error: errorText(error) });
         },
       );
     }, 250);
@@ -81,8 +91,17 @@ export function HistoryDrawer({
       clearTimeout(timer);
     };
   }, [trimmed, historyKey, search]);
+  useEffect(() => {
+    if (confirmation) {
+      cancelButton.current?.focus();
+    } else if (returnFocus.current) {
+      const target = returnFocus.current;
+      returnFocus.current = null;
+      if (target.isConnected && !target.disabled) target.focus();
+      else searchInput.current?.focus();
+    }
+  }, [confirmation]);
   const known = new Set(snapshot.history.map((h) => h.id));
-  const selected = picked.filter((id) => known.has(id));
   const rows: Row[] =
     hits === null
       ? snapshot.history.map((h) => ({
@@ -101,97 +120,132 @@ export function HistoryDrawer({
             updatedAt: h.updated_at,
             detail: h.snippet,
           }));
+  const visible = new Set(rows.map((row) => row.id));
+  const selected = picked.filter((id) => visible.has(id));
+  const selectedSet = new Set(selected);
+  const allSelected = rows.length > 0 && selected.length === rows.length;
   const toggle = (id: string) =>
     setPicked((ids) => (ids.includes(id) ? ids.filter((v) => v !== id) : [...ids, id]));
   const finishSelection = () => {
     setSelecting(false);
     setPicked([]);
-    setConfirming(false);
+  };
+  const confirm = (ids: string[], trigger: HTMLButtonElement) => {
+    returnFocus.current = trigger;
+    const title = ids.length === 1 ? rows.find((row) => row.id === ids[0])?.title : "";
+    setConfirmation({ ids, title: title ?? "", historyKey });
   };
   const remove = async () => {
-    setConfirming(false);
-    const result = await onDelete(selected);
+    if (!confirmation || !canChange || confirmation.historyKey !== historyKey) return;
+    const result = await onDelete(confirmation.ids);
+    setConfirmation(null);
     if (result) {
       setReport(result);
+      setExported(null);
       finishSelection();
-    } else if (!selecting) setPicked([]);
+    }
   };
   return (
     <div className="history-body">
-      <div className="history-toolbar">
-        <Button className="new-chat-button" disabled={!canChange} onClick={onNew}>
-          <Plus size={16} />
-          Новый чат
-        </Button>
-        <Button
-          className={selecting ? "selected" : ""}
-          aria-pressed={selecting}
-          disabled={!selecting && snapshot.history.length === 0}
-          onClick={() => (selecting ? finishSelection() : setSelecting(true))}
-        >
-          {selecting ? "Готово" : "Выбрать"}
-        </Button>
-      </div>
-      <label className="history-search">
-        <Search size={15} aria-hidden="true" />
-        <input
-          type="search"
-          aria-label="Поиск по чатам"
-          placeholder="Поиск по названию и тексту"
-          maxLength={200}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </label>
-      {searchError && (
-        <p className="history-note" role="alert">
-          {searchError}
-        </p>
-      )}
-      {selecting && (
-        <div className="history-selection">
-          <span aria-live="polite">Выбрано: {selected.length}</span>
-          <Button
-            onClick={() =>
-              setPicked(selected.length === rows.length ? [] : rows.map((row) => row.id))
-            }
-          >
-            {selected.length === rows.length && rows.length > 0 ? "Снять выбор" : "Выбрать все"}
+      <div hidden={!!confirmation}>
+        <div className="history-toolbar">
+          <Button className="new-chat-button" disabled={!canChange} onClick={onNew}>
+            <Plus size={16} />
+            Новый чат
           </Button>
           <Button
-            className="danger"
-            disabled={!canChange || selected.length === 0}
-            onClick={() => setConfirming(true)}
+            className={selecting ? "selected" : ""}
+            aria-pressed={selecting}
+            disabled={!selecting && snapshot.history.length === 0}
+            onClick={() => (selecting ? finishSelection() : setSelecting(true))}
           >
-            <Trash2 size={14} />
-            Удалить
+            {selecting ? "Готово" : "Выбрать"}
           </Button>
         </div>
-      )}
-      {confirming && selected.length > 0 && (
-        <div className="history-confirm" role="alertdialog" aria-label="Подтверждение удаления">
-          <p>
-            Удалить {chatsCount(selected.length)} вместе со снимками, черновиками и очередью?
-            {selected.includes(snapshot.active_chat_id) &&
+        <label className="history-search">
+          <Search size={15} aria-hidden="true" />
+          <input
+            ref={searchInput}
+            data-initial-focus
+            type="search"
+            aria-label="Поиск по чатам"
+            placeholder="Название или текст"
+            maxLength={200}
+            value={query}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value.trim() !== trimmed) {
+                setFound(null);
+                setPicked([]);
+              }
+              setQuery(value);
+            }}
+          />
+        </label>
+        {searchError && (
+          <p className="history-note" role="alert">
+            {searchError}
+          </p>
+        )}
+        {selecting && (
+          <div className="history-selection">
+            <span aria-live="polite">Выбрано: {selected.length}</span>
+            <Button
+              disabled={rows.length === 0}
+              onClick={() => setPicked(allSelected ? [] : rows.map((row) => row.id))}
+            >
+              {allSelected ? "Снять выбор" : "Выбрать все"}
+            </Button>
+            <Button
+              className="danger"
+              disabled={!canChange || selected.length === 0}
+              onClick={(e) => confirm(selected, e.currentTarget)}
+            >
+              <Trash2 size={14} />
+              Удалить
+            </Button>
+          </div>
+        )}
+      </div>
+      {confirmation && (
+        <div
+          className="history-confirm"
+          role="alertdialog"
+          aria-label="Подтверждение удаления"
+          aria-describedby="history-confirm-description"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              setConfirmation(null);
+            }
+          }}
+        >
+          <p id="history-confirm-description">
+            Удалить {chatsCount(confirmation.ids.length)}
+            {confirmation.title && ` «${confirmation.title}»`} вместе со снимками, черновиками и
+            очередью?
+            {confirmation.ids.includes(snapshot.active_chat_id) &&
               " Текущий чат будет закрыт, откроется другой."}{" "}
             Действие необратимо.
           </p>
+          {historyKey !== confirmation.historyKey && !busy && (
+            <p role="alert">История изменилась. Проверьте выбор ещё раз.</p>
+          )}
           <div>
-            <Button className="danger" disabled={!canChange} onClick={() => void remove()}>
-              Удалить
+            <Button ref={cancelButton} onClick={() => setConfirmation(null)}>
+              Отмена
             </Button>
             <Button
-              onClick={() => {
-                setConfirming(false);
-                if (!selecting) setPicked([]);
-              }}
+              className="danger"
+              disabled={!canChange || historyKey !== confirmation.historyKey}
+              onClick={() => void remove()}
             >
-              Отмена
+              Удалить
             </Button>
           </div>
         </div>
       )}
-      {report && (
+      {!confirmation && report && (
         <div className="history-report" role="status">
           <div>
             <span>Удалено: {chatsCount(report.deleted.length)}.</span>
@@ -210,7 +264,7 @@ export function HistoryDrawer({
           )}
         </div>
       )}
-      {exported && (
+      {!confirmation && exported && (
         <div className="history-report" role="status">
           <div>
             <span>Экспортировано в {exported.path}</span>
@@ -226,8 +280,19 @@ export function HistoryDrawer({
           </Button>
         </div>
       )}
-      <div className="history-list">
-        {hits !== null && rows.length === 0 && <p className="history-note">Ничего не найдено</p>}
+      <div className="history-list" inert={!!confirmation}>
+        {searching ? (
+          <p className="history-note" role="status">
+            Ищу по чатам…
+          </p>
+        ) : (
+          !searchError &&
+          rows.length === 0 && (
+            <p className="history-note" role="status">
+              {hits ? "Ничего не найдено" : "Чатов пока нет"}
+            </p>
+          )
+        )}
         {rows.map((row) => (
           <div
             className={`history-item ${row.id === snapshot.active_chat_id ? "active" : ""}`}
@@ -237,13 +302,15 @@ export function HistoryDrawer({
               <input
                 type="checkbox"
                 aria-label={`Выбрать чат ${row.title}`}
-                checked={selected.includes(row.id)}
+                checked={selectedSet.has(row.id)}
                 onChange={() => toggle(row.id)}
               />
             )}
             <button
               type="button"
-              disabled={!canChange}
+              aria-current={row.id === snapshot.active_chat_id ? "true" : undefined}
+              title={row.title}
+              disabled={!selecting && !canChange}
               onClick={() => (selecting ? toggle(row.id) : onOpen(row.id))}
             >
               {row.pinned ? <Pin size={17} /> : <MessageSquare size={17} />}
@@ -274,7 +341,10 @@ export function HistoryDrawer({
                   disabled={!canChange}
                   onClick={() => {
                     void onExport(row.id).then((result) => {
-                      if (result) setExported(result);
+                      if (result) {
+                        setExported(result);
+                        setReport(null);
+                      }
                     });
                   }}
                 >
@@ -283,10 +353,7 @@ export function HistoryDrawer({
                 <IconButton
                   label={`Удалить чат ${row.title}`}
                   disabled={!canChange}
-                  onClick={() => {
-                    setPicked([row.id]);
-                    setConfirming(true);
-                  }}
+                  onClick={(e) => confirm([row.id], e.currentTarget)}
                 >
                   <Trash2 size={14} />
                 </IconButton>

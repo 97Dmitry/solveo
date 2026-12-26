@@ -14,12 +14,14 @@ export function Drawer({
   useEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
+    dialog?.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
     return () => dialog?.close();
   }, []);
   return (
     <dialog
       ref={ref}
       className="drawer"
+      aria-label={title}
       onCancel={onClose}
       onClick={(e) => {
         if (e.target === e.currentTarget) {

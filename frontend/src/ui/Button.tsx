@@ -1,9 +1,5 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
-export function Button({
-  children,
-  className = "",
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement>) {
+import type { ComponentPropsWithRef, ReactNode } from "react";
+export function Button({ children, className = "", ...props }: ComponentPropsWithRef<"button">) {
   return (
     <button type="button" className={`button ${className}`} {...props}>
       {children}
@@ -14,7 +10,7 @@ export function IconButton({
   label,
   children,
   ...props
-}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {
+}: Omit<ComponentPropsWithRef<"button">, "children"> & {
   label: string;
   children: ReactNode;
 }) {
