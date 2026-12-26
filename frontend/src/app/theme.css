@@ -425,6 +425,11 @@ kbd {
   font-family: Consolas, "Cascadia Code", monospace;
   font-size: 0.87em;
 }
+.code-block pre:focus-visible,
+.message-body table:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .code-block code {
   white-space: pre;
   word-break: normal;
@@ -638,8 +643,10 @@ kbd {
 .jump-bottom {
   position: absolute;
   bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
+  right: 22px;
+  padding: 7px 9px;
+  border-radius: 20px;
+  font-size: 13px;
   background: var(--panel);
   border: 1px solid var(--line);
   box-shadow: 0 3px 15px #0003;
@@ -1532,6 +1539,8 @@ input[type="range"] {
   padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
+  font-size: 14px;
+  flex-shrink: 0;
 }
 .chat-search input {
   flex: 1;

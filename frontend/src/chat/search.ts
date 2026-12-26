@@ -45,11 +45,17 @@ function registry(): HighlightRegistry | undefined {
     ? CSS.highlights
     : undefined;
 }
-export function paintRanges(ranges: Range[], current: number) {
+export function paintRanges(ranges: Range[]) {
   const highlights = registry();
   if (!highlights) return;
-  highlights.set(allName, new Highlight(...ranges));
-  const active = ranges[current];
+  // A common letter in a long chat can exceed the engine's argument limit.
+  const matches = new Highlight();
+  for (const range of ranges) matches.add(range);
+  highlights.set(allName, matches);
+}
+export function paintCurrent(active: Range | undefined) {
+  const highlights = registry();
+  if (!highlights) return;
   if (active) highlights.set(currentName, new Highlight(active));
   else highlights.delete(currentName);
 }
@@ -57,4 +63,27 @@ export function clearRanges() {
   const highlights = registry();
   highlights?.delete(allName);
   highlights?.delete(currentName);
+}
+
+export function revealMatch(range: Range | undefined) {
+  const element = range?.startContainer.parentElement;
+  if (!element || !range) return;
+  const viewport = element.closest<HTMLElement>(".chat-scroll");
+  if (!viewport || !viewport.offsetHeight) {
+    element.scrollIntoView?.({ block: "center" });
+    return;
+  }
+  // Center the matched line, not the whole paragraph. Rects include the UI
+  // zoom while scrollTop/Left and offsetHeight are in unscaled CSS pixels.
+  const bounds = viewport.getBoundingClientRect();
+  const scale = bounds.height / viewport.offsetHeight;
+  if (!scale) return;
+  const hit = range.getBoundingClientRect();
+  viewport.scrollTop += (hit.top + hit.bottom - bounds.top - bounds.bottom) / (2 * scale);
+  const block = element.closest<HTMLElement>("pre, table");
+  if (block) {
+    const box = block.getBoundingClientRect();
+    if (hit.left < box.left || hit.right > box.right)
+      block.scrollLeft += (hit.left + hit.right - box.left - box.right) / (2 * scale);
+  }
 }

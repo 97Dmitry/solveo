@@ -73,7 +73,9 @@ export function Composer({
             !composing.current
           ) {
             e.preventDefault();
-            if (canSend && !disabled) onSend();
+            // A global shortcut (including Ctrl+Alt+Enter) belongs to the native host.
+            if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && canSend && !disabled)
+              onSend();
           }
         }}
       />

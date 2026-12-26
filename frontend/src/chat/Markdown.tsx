@@ -35,7 +35,7 @@ function Code({
           </IconButton>
         )}
       </div>
-      <pre>
+      <pre tabIndex={0}>
         <code className={className}>{children}</code>
       </pre>
     </div>
@@ -76,6 +76,7 @@ export const Markdown = memo(function Markdown({
             <span>{children}</span>
           ),
         pre: ({ children }) => <>{children}</>,
+        table: ({ children }) => <table tabIndex={0}>{children}</table>,
         code: ({ className, children }) =>
           className || plainText(children).includes("\n") ? (
             <Code className={className} onCopy={onCopy}>

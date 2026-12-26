@@ -15,6 +15,28 @@ const composerProps = {
   onCancel: vi.fn(),
   onComposition: vi.fn(),
 };
+it("submits only a single plain Enter and leaves IME and global shortcuts alone", () => {
+  const send = vi.fn();
+  render(<Composer {...composerProps} onSend={send} />);
+  const input = screen.getByRole("textbox");
+  for (const options of [
+    { repeat: true },
+    { ctrlKey: true },
+    { ctrlKey: true, altKey: true },
+    { metaKey: true },
+    { altKey: true },
+    { isComposing: true },
+  ]) {
+    fireEvent.keyDown(input, { key: "Enter", ...options });
+  }
+  expect(fireEvent.keyDown(input, { key: "Enter", shiftKey: true })).toBe(true);
+  fireEvent.compositionStart(input);
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.compositionEnd(input);
+  expect(send).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false);
+  expect(send).toHaveBeenCalledTimes(1);
+});
 describe("attachments", () => {
   it("numbers queue and moves by confirmed ID permutation", () => {
     const reorder = vi.fn();

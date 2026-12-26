@@ -53,6 +53,7 @@ export const ChatView = memo(function ChatView({
   const scroll = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
+  const [away, setAway] = useState(false);
   const [unread, setUnread] = useState(false);
   const [copied, setCopied] = useState("");
   const completedBlocks = snapshot.messages.reduce(
@@ -60,11 +61,24 @@ export const ChatView = memo(function ChatView({
       count + (message.answers?.filter((answer) => answer.status !== "requesting").length ?? 0),
     0,
   );
+  const follow = searchFocus === 0 && snapshot.messages.length > 0;
   useEffect(() => {
-    if (nearBottom.current) {
-      scroll.current?.scrollTo({ top: scroll.current.scrollHeight });
-    } else setUnread(true);
-  }, [snapshot.messages.length, snapshot.active_chat_id, completedBlocks, stream.revision]);
+    if (!nearBottom.current) setUnread(true);
+  }, [snapshot.messages.length, completedBlocks, stream.revision]);
+  useEffect(() => {
+    const viewport = scroll.current;
+    if (follow && viewport && nearBottom.current) viewport.scrollTo({ top: viewport.scrollHeight });
+  }, [follow, snapshot.messages.length, completedBlocks, stream.revision]);
+  useEffect(() => {
+    const viewport = scroll.current;
+    if (!follow || !viewport || typeof ResizeObserver === "undefined") return;
+    // The composer can grow without a new message or a window resize.
+    const observer = new ResizeObserver(() => {
+      if (nearBottom.current) viewport.scrollTop = viewport.scrollHeight;
+    });
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [follow]);
   const last = snapshot.messages.at(-1);
   return (
     <div className="chat-container">
@@ -81,7 +95,9 @@ export const ChatView = memo(function ChatView({
         ref={scroll}
         onScroll={(e) => {
           const el = e.currentTarget;
-          nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          nearBottom.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight <= Math.min(64, el.clientHeight / 3);
+          setAway(!nearBottom.current);
           if (nearBottom.current) setUnread(false);
         }}
       >
@@ -156,15 +172,18 @@ export const ChatView = memo(function ChatView({
           </div>
         )}
       </div>
-      {unread && (
+      {follow && away && (
         <Button
           className="jump-bottom"
+          title={unread ? "К новому ответу" : "В конец разговора"}
+          aria-label={unread ? "К новому ответу" : "В конец разговора"}
           onClick={() => {
-            scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: "smooth" });
+            scroll.current?.scrollTo({ top: scroll.current.scrollHeight });
             setUnread(false);
           }}
         >
-          <ArrowDown size={14} />К новому ответу
+          <ArrowDown size={16} />
+          {unread && "К новому ответу"}
         </Button>
       )}
     </div>

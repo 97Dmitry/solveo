@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { IconButton } from "../ui/Button";
-import { clearRanges, findRanges, paintRanges } from "./search";
+import { clearRanges, findRanges, paintCurrent, paintRanges, revealMatch } from "./search";
 
 // ChatSearch finds text in the rendered conversation. `content` changes when
 // messages or previews change, so matches are recomputed after each render.
@@ -29,19 +29,32 @@ export function ChatSearch({
   useEffect(() => {
     const el = root.current;
     ranges.current = el ? findRanges(el, query.trim()) : [];
+    paintRanges(ranges.current);
     setCount(ranges.current.length);
     setCurrent((i) => Math.min(i, Math.max(0, ranges.current.length - 1)));
   }, [root, query, content]);
-  useEffect(() => paintRanges(ranges.current, current), [current, count, query, content]);
+  useEffect(() => paintCurrent(ranges.current[current]), [current, query, content]);
   // Scroll only on navigation: arriving answer text must not move the reader.
   useEffect(() => {
-    ranges.current[current]?.startContainer.parentElement?.scrollIntoView?.({ block: "center" });
-  }, [current, query, count]);
+    revealMatch(ranges.current[0]);
+  }, [query]);
   const step = (delta: number) => {
-    if (count > 0) setCurrent((i) => (i + delta + count) % count);
+    if (!count) return;
+    const next = (current + delta + count) % count;
+    setCurrent(next);
+    revealMatch(ranges.current[next]);
   };
   return (
-    <div className="chat-search" role="search">
+    <div
+      className="chat-search"
+      role="search"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          onClose();
+        }
+      }}
+    >
       <input
         ref={input}
         type="search"
@@ -53,12 +66,9 @@ export function ChatSearch({
           setCurrent(0);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
             e.preventDefault();
             step(e.shiftKey ? -1 : 1);
-          } else if (e.key === "Escape") {
-            e.preventDefault();
-            onClose();
           }
         }}
       />
