@@ -131,6 +131,22 @@ func TestRestartKeepsNextQuestionDraft(t *testing.T) {
 	noProviderCall(t, rf)
 }
 
+func TestArchiveRecoveryWarningKeepsChatUsable(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "trash"), []byte("occupied"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := history.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := newController(t, store, openWork(t, store))
+	s := c.Snapshot()
+	if s.ActiveChatID == "" || !strings.Contains(s.Error, "снимков") {
+		t.Fatal("expected a non-blocking archive warning", s.Error)
+	}
+}
+
 func TestRestartDoesNotDuplicateSubmittedDraft(t *testing.T) {
 	c, f, _ := setup(t)
 	id := c.Snapshot().ActiveChatID

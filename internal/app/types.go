@@ -50,6 +50,7 @@ const (
 )
 
 type Archive interface {
+	RecoveryError() error
 	Save(history.SaveInput) (chat.Chat, error)
 	Load(string) (chat.Chat, error)
 	List() ([]history.Summary, error)

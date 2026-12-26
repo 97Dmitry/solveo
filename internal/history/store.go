@@ -39,8 +39,9 @@ type Summary struct {
 	Pinned     bool      `json:"pinned"`
 }
 type Store struct {
-	Dir string
-	mu  sync.Mutex
+	Dir         string
+	mu          sync.Mutex
+	recoveryErr error
 }
 
 func Open(dir string) (*Store, error) {
@@ -53,48 +54,83 @@ func Open(dir string) (*Store, error) {
 			return nil, e
 		}
 	}
-	s := &Store{Dir: dir}
-	s.sweepTrash()
+	root, e := os.OpenRoot(dir)
+	if e != nil {
+		return nil, e
+	}
+	defer root.Close()
+	s := &Store{Dir: dir, recoveryErr: sweepTrash(root)}
 	// Exports interrupted before their final rename are never shown to the user.
-	if entries, e := os.ReadDir(filepath.Join(dir, exportsDir)); e == nil {
+	if entries, e := cleanupEntries(root, exportsDir); e == nil {
 		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), ".tmp-") {
-				_ = os.RemoveAll(filepath.Join(dir, exportsDir, entry.Name()))
+			if entry.IsDir() && strings.HasPrefix(entry.Name(), ".tmp-") {
+				_ = root.RemoveAll(exportsDir + "/" + entry.Name())
 			}
 		}
 	}
 	return s, nil
 }
 
-// sweepTrash finishes deletions interrupted between moving a chat's images to
-// trash and removing its document: images of a chat that still exists are
-// restored, the rest are removed. It is best effort; leftovers are retried on
-// the next start.
-func (s *Store) sweepTrash() {
-	entries, e := os.ReadDir(filepath.Join(s.Dir, "trash"))
-	if e != nil {
-		return
+// RecoveryError reports a nonfatal startup problem. Leftovers are retried on
+// the next Open; unrelated chats remain usable.
+func (s *Store) RecoveryError() error { return s.recoveryErr }
+
+func cleanupEntries(root *os.Root, name string) ([]os.DirEntry, error) {
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
 	}
-	root, e := os.OpenRoot(s.Dir)
-	if e != nil {
-		return
+	if err != nil {
+		return nil, err
 	}
-	defer root.Close()
-	for _, entry := range entries {
-		id, _, ok := strings.Cut(entry.Name(), ".")
-		if !ok || !idPattern.MatchString(id) {
-			continue
-		}
-		name := "trash/" + entry.Name()
-		if _, e := root.Lstat("chats/" + id + ".json"); e == nil {
-			if _, e := root.Lstat("images/" + id); errors.Is(e, os.ErrNotExist) {
-				_ = root.Rename(name, "images/"+id)
-			}
-			continue
-		}
-		_ = root.RemoveAll(name)
+	if !info.IsDir() {
+		return nil, fmt.Errorf("некорректная папка архива: %s", name)
 	}
+	dir, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.ReadDir(-1)
 }
+
+func sweepTrash(root *os.Root) error {
+	entries, err := cleanupEntries(root, "trash")
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, entry := range entries {
+		id, suffix, ok := strings.Cut(entry.Name(), ".")
+		if !entry.IsDir() || !ok || !idPattern.MatchString(id) || !idPattern.MatchString(suffix) {
+			continue
+		}
+		_, docErr := root.Lstat("chats/" + id + ".json")
+		if err := settleDeletion(root, "trash/"+entry.Name(), id, docErr); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func settleDeletion(root *os.Root, name, id string, docErr error) error {
+	if errors.Is(docErr, os.ErrNotExist) {
+		return root.RemoveAll(name)
+	}
+	if docErr != nil {
+		return docErr
+	}
+	dest := "images/" + id
+	_, err := root.Lstat(dest)
+	if errors.Is(err, os.ErrNotExist) {
+		return root.Rename(name, dest)
+	}
+	if err != nil {
+		return err
+	}
+	return errors.New("папка снимков для восстановления уже существует")
+}
+
 func validPath(id, p string) bool {
 	return p != "" && !strings.ContainsAny(p, `\:`) && path.Clean(p) == p && strings.HasPrefix(p, "images/"+id+"/") && path.Base(p) != "." && strings.Count(p, "/") == 2
 }

@@ -137,7 +137,12 @@ func newScopedController(d Dependencies, autoSession bool) (*Controller, error) 
 	c.loadAudioKeys()
 	c.loadProfiles()
 	c.initPersisters()
-	c.err = joinNotices(c.restoreWork())
+	notices := c.restoreWork()
+	if err := d.Store.RecoveryError(); err != nil {
+		c.logger.Warn("archive recovery incomplete", "error", err)
+		notices = append(notices, "Не удалось завершить восстановление снимков. Проверьте доступ к папке архива и перезапустите Solveo")
+	}
+	c.err = joinNotices(notices)
 	doc := newChat(cfg.GlobalInstructions)
 	if len(c.summaries) > 0 {
 		doc, e = d.Store.Load(c.summaries[0].ID)
