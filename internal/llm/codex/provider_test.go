@@ -28,6 +28,25 @@ func TestPromptSeparatesContextAndUserText(t *testing.T) {
 	}
 }
 
+func TestPromptIdentifiesTheOlderRevisionAndCommittedAnswers(t *testing.T) {
+	c := New("codex", "", time.Minute, "", "")
+	target := llm.AnswerContext{MessageID: "older", Question: "Какие есть типы?", Answer: "Сохранённый ответ"}
+	later := llm.AnswerContext{MessageID: "later", Question: "Что такое GC?", Answer: "Ответ о GC"}
+	prompt := c.prompt(llm.Request{
+		Turn: chat.Message{Text: "Какие есть числовые типы?"}, Revision: &target, AutoAnswers: []llm.AnswerContext{later},
+	})
+	var payload struct {
+		Revision  llm.AnswerContext   `json:"revision_target"`
+		Committed []llm.AnswerContext `json:"committed_auto_answers"`
+	}
+	if err := json.NewDecoder(strings.NewReader(prompt)).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Revision != target || len(payload.Committed) != 1 || payload.Committed[0] != later {
+		t.Fatal(payload)
+	}
+}
+
 func TestGenerateRejectsMissingImageBeforeLaunch(t *testing.T) {
 	c := New(filepath.Join(t.TempDir(), "codex-must-not-run"), "", time.Second, t.TempDir(), t.TempDir())
 	r := llm.Request{Turn: chat.Message{Text: "task"}, ConfigRevision: 1, Images: []llm.Image{{Path: filepath.Join(t.TempDir(), "missing.png")}}}
@@ -121,11 +140,12 @@ func TestParallelSolutionFollowupDoesNotForceBriefFullSolution(t *testing.T) {
 	}
 }
 
-func TestOrdinaryPromptUsesMainSolutionFormat(t *testing.T) {
+func TestProgrammingPromptUsesMainSolutionFormat(t *testing.T) {
 	c := New("codex", "", time.Minute, "", "")
 	for _, question := range []string{"Найди медиану двух отсортированных массивов за O(log(min(m,n)))", ""} {
 		t.Run(question, func(t *testing.T) {
 			request := llm.Request{Turn: chat.Message{Text: question}, Config: chat.New().Config}
+			request.Config.DialogueType = chat.DialogueProgramming
 			ordinary := c.prompt(request)
 			request.Purpose = chat.AnswerSolution
 			if ordinary != c.prompt(request) {
@@ -135,6 +155,22 @@ func TestOrdinaryPromptUsesMainSolutionFormat(t *testing.T) {
 				t.Fatalf("missing task-dependent answer format: %s", ordinary)
 			}
 		})
+	}
+}
+
+func TestNewChatUsesGeneralDialogueWithoutProgrammingTemplate(t *testing.T) {
+	c := &Client{}
+	r := llm.Request{Turn: chat.Message{Text: "О чём договорились?"}, Config: chat.New().Config}
+	for _, purpose := range []string{"", chat.AnswerSolution, chat.AnswerApproach} {
+		r.Purpose = purpose
+		if text := c.prompt(r); strings.Contains(text, "сложность") || strings.Contains(text, "Начни с одной строки") {
+			t.Fatalf("programming template in %q: %s", purpose, text)
+		}
+	}
+	r.Config.DialogueType = ""
+	r.Purpose = ""
+	if !strings.Contains(c.prompt(r), "Начни с одной строки") {
+		t.Fatal("legacy dialogue lost its original format")
 	}
 }
 

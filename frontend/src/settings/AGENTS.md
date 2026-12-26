@@ -19,6 +19,7 @@
 - HotkeySettings records physical keys (`KeyboardEvent.code`) so shortcuts are layout-independent; it pauses global hotkeys for the whole recording (one suspend/resume pair) and resumes on blur/unmount. Local duplicate detection mirrors Go; Go remains authoritative for conflicts with other applications (`hotkey_errors`). Defaults come from Go `DefaultHotkeys`, labels match `internal/hotkeys`.
 
 - ChatSettings shows chat fields first; Cancel/Save sit in a sticky `.form-footer`; «Обновить модели» belongs to the model heading. ProfileControls keeps selection and «Новый чат из профиля» in one row; name/save/update/delete/reload are under collapsed «Сохранить или изменить профиль», while confirmations and status stay outside it.
+- Context files are draft form changes until SaveChatConfig. Read supported documents locally, bound extraction before passing text to Go, and cancel pending parsing on form unmount. Only existing file metadata enters the snapshot. Profiles do not read or store these files. Hide interview and programming fields when irrelevant while retaining their values in the form.
 - Hotkey labels/descriptions live in `hotkeyLabels.ts`, shared by HotkeySettings and the help panel. AppSettings takes `initialTab` (help opens «Клавиши»); it is read once on mount.
 
 - «Подключение» also holds «Диагностика»: the content-logging switch saves `settings.diagnostics.include_content` through onSettings; «Открыть папку журналов»/«Собрать архив диагностики» are injected actions, disabled when `snapshot.diagnostics.available` is false.

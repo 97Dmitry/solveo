@@ -136,7 +136,7 @@ it("opens interview profiles from an existing read-only chat", async () => {
   const button = screen.getByRole("button", { name: "Преднастройка" });
   expect(button).toHaveProperty("disabled", false);
   await userEvent.click(button);
-  expect(screen.getByLabelText("Профили подготовки интервью")).toBeTruthy();
+  expect(screen.getByLabelText("Профили преднастройки")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Сохранить преднастройку" })).toHaveProperty(
     "disabled",
     true,

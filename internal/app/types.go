@@ -114,6 +114,9 @@ type Dependencies struct {
 	NativeHost    NativeHost
 	Window        Window
 	Work          WorkStore
+	AutoStore     Archive
+	AutoWork      WorkStore
+	AutoError     string
 	Emit          func(string, interface{})
 	Now           func() time.Time
 	Meetings      *meeting.Manager
@@ -150,10 +153,12 @@ type ProfileInput struct {
 	ExpectedRevision uint64      `json:"expected_revision"`
 }
 type ConfigInput struct {
-	ChatID           string      `json:"chat_id"`
-	Title            string      `json:"title"`
-	Config           chat.Config `json:"config"`
-	ExpectedRevision uint64      `json:"expected_revision"`
+	AddContextFiles    []chat.ContextFile `json:"add_context_files,omitempty"`
+	RemoveContextFiles []string           `json:"remove_context_files,omitempty"`
+	ChatID             string             `json:"chat_id"`
+	Title              string             `json:"title"`
+	Config             chat.Config        `json:"config"`
+	ExpectedRevision   uint64             `json:"expected_revision"`
 }
 type SubmitInput struct {
 	ReplyToID      string   `json:"reply_to_id,omitempty"`
@@ -192,6 +197,10 @@ type AttachmentView struct {
 	Label string `json:"label"`
 	URL   string `json:"url"`
 }
+type ContextFileView struct {
+	Name  string `json:"name"`
+	Bytes int    `json:"bytes"`
+}
 type HistorySummary struct {
 	ID         string `json:"id"`
 	Title      string `json:"title"`
@@ -218,27 +227,28 @@ type SearchHit struct {
 	UpdatedAt string `json:"updated_at"`
 }
 type Snapshot struct {
-	MeetingRecordingID string           `json:"meeting_recording_id"`
-	Profiles           []ProfileView    `json:"profiles"`
-	ProfilesError      string           `json:"profiles_error"`
-	Revision           uint64           `json:"revision"`
-	ActiveChatID       string           `json:"active_chat_id"`
-	Title              string           `json:"title"`
-	ProviderID         string           `json:"provider_id"`
-	Config             chat.Config      `json:"config"`
-	ConfigRevision     uint64           `json:"config_revision"`
-	Messages           []chat.Message   `json:"messages"`
-	Queue              []AttachmentView `json:"queue"`
-	Images             []AttachmentView `json:"images"`
-	Draft              Draft            `json:"draft"`
-	Operation          Operation        `json:"operation"`
-	Controls           Controls         `json:"controls"`
-	Settings           settings.Config  `json:"settings"`
-	Provider           llm.Descriptor   `json:"provider"`
-	History            []HistorySummary `json:"history"`
-	Error              string           `json:"error"`
-	Uncertain          bool             `json:"uncertain"`
-	Login              LoginView        `json:"login"`
+	ContextFiles       []ContextFileView `json:"context_files"`
+	MeetingRecordingID string            `json:"meeting_recording_id"`
+	Profiles           []ProfileView     `json:"profiles"`
+	ProfilesError      string            `json:"profiles_error"`
+	Revision           uint64            `json:"revision"`
+	ActiveChatID       string            `json:"active_chat_id"`
+	Title              string            `json:"title"`
+	ProviderID         string            `json:"provider_id"`
+	Config             chat.Config       `json:"config"`
+	ConfigRevision     uint64            `json:"config_revision"`
+	Messages           []chat.Message    `json:"messages"`
+	Queue              []AttachmentView  `json:"queue"`
+	Images             []AttachmentView  `json:"images"`
+	Draft              Draft             `json:"draft"`
+	Operation          Operation         `json:"operation"`
+	Controls           Controls          `json:"controls"`
+	Settings           settings.Config   `json:"settings"`
+	Provider           llm.Descriptor    `json:"provider"`
+	History            []HistorySummary  `json:"history"`
+	Error              string            `json:"error"`
+	Uncertain          bool              `json:"uncertain"`
+	Login              LoginView         `json:"login"`
 	// WorkError is set while drafts, the queue or answer checkpoints cannot be written.
 	WorkError string `json:"work_error"`
 	// Recovered is text received before a crash for interrupted attempts of this chat.
@@ -257,7 +267,16 @@ type pendingSave struct {
 }
 type operation struct {
 	Operation
-	chatID  string
-	cancel  context.CancelFunc
-	started time.Time
+	automaticQuestion bool
+	superseded        bool
+	answerID          string
+	messageID         string
+	revising          bool
+	chatID            string
+	cancel            context.CancelFunc
+	started           time.Time
+}
+
+func (o operation) supersededCancellation(status string) bool {
+	return o.superseded && status == chat.StatusCanceled
 }

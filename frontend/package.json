@@ -15,7 +15,9 @@
   "dependencies": {
     "@radix-ui/react-dropdown-menu": "^2.2.1",
     "@radix-ui/react-tabs": "^1.2.1",
+    "@zip.js/zip.js": "^2.25.0",
     "lucide-react": "^1.59.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-error-boundary": "^6.1.6",

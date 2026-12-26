@@ -44,6 +44,7 @@ const (
 )
 
 type Config struct {
+	DialogueType     string `json:"dialogue_type"`
 	Position         string `json:"position"`
 	Stack            string `json:"stack"`
 	InterviewFormat  string `json:"interview_format"`
@@ -97,19 +98,29 @@ type Attachment struct {
 	ID   string `json:"id"`
 	Path string `json:"path"`
 }
+type AnswerRevision struct {
+	Question      questionbuilder.Card `json:"question"`
+	Attempt       Attempt              `json:"attempt"`
+	RequestConfig *Config              `json:"request_config,omitempty"`
+	Superseded    bool                 `json:"superseded,omitempty"`
+}
+
 type Chat struct {
-	GlobalInstructions string          `json:"global_instructions"`
-	Version            int             `json:"version"`
-	ID                 string          `json:"id"`
-	ProviderID         string          `json:"provider_id"`
-	Title              string          `json:"title"`
-	ProviderState      json.RawMessage `json:"provider_state,omitempty"`
-	Config             Config          `json:"config"`
-	ConfigRevision     uint64          `json:"config_revision"`
-	Messages           []Message       `json:"messages"`
-	Attachments        []Attachment    `json:"attachments"`
-	CreatedAt          time.Time       `json:"created_at"`
-	UpdatedAt          time.Time       `json:"updated_at"`
+	AutoSourceChatID   string                    `json:"auto_source_chat_id,omitempty"`
+	ContextFiles       []ContextFile             `json:"context_files,omitempty"`
+	GlobalInstructions string                    `json:"global_instructions"`
+	Version            int                       `json:"version"`
+	ID                 string                    `json:"id"`
+	ProviderID         string                    `json:"provider_id"`
+	Title              string                    `json:"title"`
+	ProviderState      json.RawMessage           `json:"provider_state,omitempty"`
+	Config             Config                    `json:"config"`
+	ConfigRevision     uint64                    `json:"config_revision"`
+	Messages           []Message                 `json:"messages"`
+	AnswerRevisions    map[string]AnswerRevision `json:"answer_revisions,omitempty"`
+	Attachments        []Attachment              `json:"attachments"`
+	CreatedAt          time.Time                 `json:"created_at"`
+	UpdatedAt          time.Time                 `json:"updated_at"`
 }
 
 // Now is the application clock. All persisted and displayed times are UTC.
@@ -130,7 +141,7 @@ func New() Chat {
 		ProviderID:     "codex",
 		Title:          DefaultTitle,
 		ConfigRevision: 1,
-		Config:         Config{ResponseLanguage: "Русский", CodeLanguage: "auto", Detail: "brief"},
+		Config:         Config{DialogueType: DialogueGeneral, ResponseLanguage: "Русский", CodeLanguage: "auto", Detail: "brief"},
 		Messages:       []Message{},
 		Attachments:    []Attachment{},
 		CreatedAt:      now,

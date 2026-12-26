@@ -30,6 +30,7 @@ const configText = z
     "Не более 1 МиБ текста без NUL и некорректных символов Unicode",
   );
 export const configSchema = z.object({
+  dialogue_type: z.enum(["", "general", "interview", "defense", "programming"]),
   position: configText,
   stack: configText,
   interview_format: configText,
@@ -120,6 +121,7 @@ export const questionSourceSchema = z.object({
 } satisfies Shape<questionbuilder.Segment>);
 export const questionCardSchema = z.object({
   origin: z.enum(["automatic", "manual"]).optional(),
+  refinement: z.boolean().optional(),
   id: z.string().max(256),
   version: revision,
   text: z.string().max(32000),
@@ -129,6 +131,7 @@ export const questionCardSchema = z.object({
 export const questionSchema = questionCardSchema.extend({
   chat_id: z.string().max(256),
   enabled: z.boolean(),
+  automatic: z.boolean(),
   status: z.enum(["waiting", "draft", "analyzing", "ready", "editing", "error"]),
   error: z.string().max(8192),
   can_send: z.boolean(),
@@ -298,6 +301,14 @@ const streamBlockSchema = z.object({
   text: z.string(),
 } satisfies Shape<app.StreamBlock>);
 export const snapshotSchema = z.object({
+  context_files: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        bytes: z.number().int().positive(),
+      } satisfies Shape<app.ContextFileView>),
+    )
+    .max(12),
   meeting_recording_id: z.string().max(64),
   profiles: z.array(profileSchema).max(100),
   profiles_error: z.string(),
@@ -327,6 +338,11 @@ export const snapshotSchema = z.object({
     crash_notice: z.boolean(),
   } satisfies Shape<app.DiagnosticsView>),
 } satisfies Shape<app.Snapshot>);
+export type ContextFile = Wire<chat.ContextFile>;
+export type ContextFilesChange = Pick<
+  Wire<app.ConfigInput>,
+  "add_context_files" | "remove_context_files"
+>;
 export const streamSchema = z.object({
   revision,
   blocks: z.array(streamBlockSchema).max(2),

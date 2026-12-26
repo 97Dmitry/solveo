@@ -5,6 +5,36 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { ChatSettings } from "./ChatSettings";
 import { snapshotFixture } from "../bridge/test-fixture";
 afterEach(cleanup);
+it("saves defense materials with the dialogue type and hides technical fields", async () => {
+  const save = vi.fn(async () => true);
+  const snapshot = snapshotFixture();
+  render(
+    <ChatSettings
+      snapshot={snapshot}
+      onSave={save}
+      onClose={vi.fn()}
+      loadModels={async () => []}
+    />,
+  );
+  await userEvent.selectOptions(screen.getByLabelText("Тип диалога"), "defense");
+  expect(screen.queryByLabelText("Язык кода")).toBeNull();
+  expect(screen.queryByLabelText("Позиция")).toBeNull();
+  await userEvent.upload(
+    screen.getByLabelText("Добавить файлы"),
+    new File(["Методика исследования"], "notes.txt"),
+  );
+  await screen.findByText("notes.txt");
+  expect(save).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Сохранить преднастройку" }));
+  expect(save).toHaveBeenCalledWith(
+    "Новый чат",
+    expect.objectContaining({ dialogue_type: "defense" }),
+    {
+      add_context_files: [{ name: "notes.txt", text: "Методика исследования" }],
+      remove_context_files: [],
+    },
+  );
+});
 it("saves preparation independently of a chat question", async () => {
   const save = vi.fn(async () => true);
   const close = vi.fn();
@@ -22,6 +52,31 @@ it("saves preparation independently of a chat question", async () => {
     "Новый чат",
     expect.objectContaining({ context: "Go interview" }),
   );
+  expect(close).toHaveBeenCalledOnce();
+});
+it("keeps prepared materials available after a failed save", async () => {
+  const save = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const close = vi.fn();
+  render(
+    <ChatSettings
+      snapshot={snapshotFixture()}
+      onSave={save}
+      onClose={close}
+      loadModels={async () => []}
+      saveError="Архив недоступен"
+    />,
+  );
+  await userEvent.upload(
+    screen.getByLabelText("Добавить файлы"),
+    new File(["Results"], "notes.txt"),
+  );
+  await screen.findByText("notes.txt");
+  await userEvent.click(screen.getByRole("button", { name: "Сохранить преднастройку" }));
+  await screen.findByText("Архив недоступен");
+  expect(close).not.toHaveBeenCalled();
+  expect(screen.getByText("notes.txt")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Сохранить преднастройку" }));
+  expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
   expect(close).toHaveBeenCalledOnce();
 });
 it("cancel discards form changes without saving", async () => {
