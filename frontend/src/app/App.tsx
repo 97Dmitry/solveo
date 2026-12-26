@@ -1,19 +1,14 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  Camera,
-  ChevronDown,
   CircleHelp,
-  Code2,
   History,
   Image,
-  Layers,
   Mic,
   Pin,
   Plus,
   Search,
   Settings,
   SlidersHorizontal,
-  X,
 } from "lucide-react";
 import {
   actions,
@@ -29,16 +24,16 @@ import { ChatView } from "../chat/ChatView";
 import { AnswerReference } from "../chat/AnswerReference";
 import { Composer } from "../chat/Composer";
 import { AttachmentStrip } from "../chat/AttachmentStrip";
-import { lastAnswerText, latestCode } from "../chat/code";
 import { ChatSettings } from "../settings/ChatSettings";
 import { AppSettings } from "../settings/AppSettings";
 import { HelpPanel } from "../help/HelpPanel";
 import { HistoryDrawer } from "../history/HistoryDrawer";
 import { Button, IconButton } from "../ui/Button";
 import { Drawer } from "../ui/Drawer";
-import { Menu } from "../ui/Menu";
+import { CaptureToolbar } from "./CaptureToolbar";
+import { Notifications } from "./Notifications";
 import "./theme.css";
-type Panel = "closed" | "configuration" | "settings" | "history" | "images" | "help";
+type Panel = "closed" | "configuration" | "settings" | "history" | "images" | "queue" | "help";
 export default function App() {
   const state = useSyncExternalStore(client.subscribe, client.getState);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -55,6 +50,9 @@ export default function App() {
   }, []);
   // Stable callbacks let the memoized ChatView skip rendering while typing.
   const activeChatID = state.status === "ready" ? state.snapshot.active_chat_id : "";
+  useEffect(() => {
+    if (activeChatID && !document.querySelector("dialog[open]")) composerRef.current?.focus();
+  }, [activeChatID]);
   const followup = useCallback((id: string, kind: string, text: string) => {
     if (client.prepareFollowup(id, kind, text)) composerRef.current?.focus();
   }, []);
@@ -106,19 +104,14 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  const settings = state.status === "ready" ? state.snapshot.settings : null;
   useEffect(() => {
-    if (state.status === "ready") {
-      document.documentElement.dataset["theme"] = state.snapshot.settings.theme;
-      document.documentElement.style.setProperty(
-        "--ui-scale",
-        String(state.snapshot.settings.ui_scale / 100),
-      );
-      document.documentElement.style.setProperty(
-        "--chat-size",
-        `${state.snapshot.settings.font_size}px`,
-      );
+    if (settings) {
+      document.documentElement.dataset["theme"] = settings.theme;
+      document.documentElement.style.setProperty("--ui-scale", String(settings.ui_scale / 100));
+      document.documentElement.style.setProperty("--chat-size", `${settings.font_size}px`);
     }
-  }, [state]);
+  }, [settings]);
   if (state.status === "loading")
     return (
       <main className="boot-state">
@@ -137,8 +130,10 @@ export default function App() {
   const s = state.snapshot;
   const busy = state.working;
   const close = () => setPanel("closed");
-  const lastAnswer = lastAnswerText(s.messages);
-  const code = latestCode(lastAnswer);
+  const openSettings = () => {
+    setSettingsTab("general");
+    setPanel("settings");
+  };
   const error = state.error || s.error;
   const editorDisabled = (busy && !state.submitting) || s.operation.phase === "save-pending";
   const canAddImage = !busy && s.controls.can_submit && s.queue.length < 20;
@@ -159,8 +154,8 @@ export default function App() {
       : receiving
         ? "Получаю ответ…"
         : s.operation.message ||
-          (error
-            ? "Ошибка запроса"
+          (error || s.work_error
+            ? "Проверьте уведомления"
             : s.provider_id === s.provider.id
               ? "Готов к работе"
               : "Архив доступен для чтения");
@@ -169,9 +164,27 @@ export default function App() {
     settings: "Настройки Solveo",
     history: "История чатов",
     images: "Снимки чата",
+    queue: "Вложения к вопросу",
     help: "Справка и горячие клавиши",
     closed: "",
   } satisfies Record<Panel, string>;
+  const queue = (
+    <AttachmentStrip
+      items={s.queue}
+      disabled={busy || !s.controls.can_switch}
+      onReorder={(ids) => void actions.reorder(s.active_chat_id, ids)}
+      onOpen={openImage}
+      onRemove={(id) => void actions.remove(s.active_chat_id, id)}
+    />
+  );
+  const audioLabel = s.meeting_recording_id
+    ? "Речь: идёт запись встречи"
+    : state.audio.listening
+      ? "Речь: распознавание включено"
+      : "Речь: открыть окно распознавания";
+  const toggle = !s.hotkey_errors.toggle && s.settings.hotkeys.toggle;
+  const hasContext =
+    s.config.context || s.config.position || s.config.instructions || s.context_files.length > 0;
   return (
     <main className="app-shell">
       <header className="app-header">
@@ -192,144 +205,103 @@ export default function App() {
             />
           </svg>
           <div>
-            <span className="brand-name">Solveo</span>
-            <span className="chat-title" title={s.title}>
+            <h1 className="chat-title" title={s.title}>
               {s.title}
+            </h1>
+            <span className="provider-label">
+              Solveo ·{" "}
+              {s.provider_id === s.provider.id ? s.provider.label : `${s.provider_id} недоступен`}
             </span>
           </div>
         </div>
-        <nav className="header-actions">
+        <nav className="header-actions" aria-label="Чат и приложение">
+          <Button
+            className={`config-chip${hasContext ? " configured" : ""}`}
+            title={
+              hasContext
+                ? "Преднастройка чата: контекст сохранён"
+                : "Преднастройка чата: профиль, файлы и инструкции"
+            }
+            aria-label="Преднастройка"
+            onClick={configure}
+            disabled={busy || !s.controls.can_switch}
+          >
+            <SlidersHorizontal size={16} />
+            <span>Преднастройка</span>
+          </Button>
+          {s.images.length > 0 && (
+            <Button
+              className="images-chip"
+              aria-label={`Снимки чата: ${s.images.length}`}
+              title={`Все снимки этого чата (${s.images.length})`}
+              onClick={() => setPanel("images")}
+            >
+              <Image size={17} />
+              <span>{s.images.length}</span>
+            </Button>
+          )}
+          <IconButton
+            label="Поиск в разговоре (Ctrl+F)"
+            className={chatSearch ? "selected" : ""}
+            aria-pressed={chatSearch > 0}
+            onClick={() => (chatSearch ? closeSearch() : setChatSearch(1))}
+          >
+            <Search size={17} />
+          </IconButton>
+          <Button
+            title={audioLabel}
+            aria-label={audioLabel}
+            className={`audio-toggle ${state.audio.listening || s.meeting_recording_id ? "recording" : ""}`}
+            onClick={() => void actions.showAudioWindow()}
+          >
+            <Mic size={17} />
+            <span>Речь</span>
+          </Button>
+          <Button
+            className="history-toggle"
+            title="История чатов"
+            aria-label="История чатов"
+            onClick={() => setPanel("history")}
+          >
+            <History size={18} />
+            <span>История</span>
+          </Button>
+          <Button
+            className="new-chat"
+            title="Новый чат"
+            aria-label="Новый чат"
+            disabled={busy || !s.controls.can_switch}
+            onClick={() => void actions.newChat()}
+          >
+            <Plus size={18} />
+            <span>Новый чат</span>
+          </Button>
           <IconButton
             label={s.settings.always_on_top ? "Открепить окно" : "Поверх всех окон"}
             aria-pressed={s.settings.always_on_top}
             className={s.settings.always_on_top ? "selected" : ""}
             disabled={busy}
-            onClick={() => {
-              void actions.pin(!s.settings.always_on_top);
-            }}
+            onClick={() => void actions.pin(!s.settings.always_on_top)}
           >
             <Pin size={17} />
-          </IconButton>
-          <IconButton
-            label="Поиск в разговоре (Ctrl+F)"
-            className={chatSearch ? "selected" : ""}
-            onClick={() => setChatSearch((n) => (n ? 0 : 1))}
-          >
-            <Search size={17} />
-          </IconButton>
-          <IconButton
-            label={
-              s.meeting_recording_id
-                ? "Идёт запись встречи"
-                : state.audio.listening
-                  ? "Распознавание речи (идёт запись)"
-                  : "Распознавание речи"
-            }
-            className={`audio-toggle ${state.audio.listening || s.meeting_recording_id ? "recording" : ""}`}
-            onClick={() => void actions.showAudioWindow()}
-          >
-            <Mic size={17} />
-          </IconButton>
-          <IconButton label="История чатов" onClick={() => setPanel("history")}>
-            <History size={18} />
-          </IconButton>
-          <IconButton
-            label="Новый чат"
-            disabled={busy || !s.controls.can_switch}
-            onClick={() => {
-              void actions.newChat();
-            }}
-          >
-            <Plus size={20} />
           </IconButton>
           <IconButton label="Справка и горячие клавиши" onClick={() => setPanel("help")}>
             <CircleHelp size={18} />
           </IconButton>
-          <IconButton
-            label="Настройки Solveo"
-            onClick={() => {
-              setSettingsTab("general");
-              setPanel("settings");
-            }}
-          >
+          <IconButton label="Настройки Solveo" onClick={openSettings}>
             <Settings size={18} />
           </IconButton>
         </nav>
       </header>
-      <div className="context-bar">
-        <Button
-          className="config-chip"
-          onClick={() => setPanel("configuration")}
-          disabled={busy || !s.controls.can_switch}
-        >
-          <SlidersHorizontal size={14} />
-          <span>Преднастройка</span>
-          {(s.config.context || s.config.instructions) && (
-            <span className="saved-dot" title="Сохранена" />
-          )}
-        </Button>
-        <span className="provider-label">
-          {s.provider_id === s.provider.id ? s.provider.label : `${s.provider_id} недоступен`}
-        </span>
-        {s.images.length > 0 && (
-          <Button
-            className="images-chip"
-            aria-label={`Снимки чата: ${s.images.length}`}
-            title="Все снимки этого чата"
-            onClick={() => setPanel("images")}
-          >
-            <Image size={14} />
-            {s.images.length}
-          </Button>
-        )}
-      </div>
-      {error && (
-        <div className="error-banner" role="alert">
-          <span>{error}</span>
-          {s.controls.can_discard && (
-            <Button
-              onClick={() => {
-                setSettingsTab("general");
-                setPanel("settings");
-              }}
-            >
-              Восстановление
-            </Button>
-          )}
-        </div>
-      )}
-      {s.work_error && (
-        <div className="error-banner" role="alert">
-          <span>{s.work_error}</span>
-        </div>
-      )}
-      {s.diagnostics.crash_notice && (
-        <div className="error-banner" role="alert">
-          <span>Прошлый запуск Solveo завершился аварийно. Трасса сбоя сохранена в журнале.</span>
-          <Button
-            onClick={() => {
-              void actions.diagnosticsArchive();
-            }}
-          >
-            Собрать архив
-          </Button>
-          <IconButton
-            label="Скрыть уведомление о сбое"
-            onClick={() => {
-              void actions.dismissCrashNotice();
-            }}
-          >
-            <X size={14} />
-          </IconButton>
-        </div>
-      )}
-      {notice && (
-        <div className="notice" role="status">
-          {notice}
-          <IconButton label="Скрыть уведомление" onClick={() => setNotice("")}>
-            <X size={14} />
-          </IconButton>
-        </div>
+      {(error || s.work_error || s.diagnostics.crash_notice || notice) && (
+        <Notifications
+          error={error}
+          workError={s.work_error}
+          crash={s.diagnostics.crash_notice}
+          notice={notice}
+          dismissNotice={() => setNotice("")}
+          {...(s.controls.can_discard ? { onRecover: openSettings } : {})}
+        />
       )}
       <ChatView
         key={s.active_chat_id}
@@ -341,6 +313,7 @@ export default function App() {
         onFollowup={followup}
         onReuse={reuseQuestion}
         onConfigure={configure}
+        onShowAudio={actions.showAudioWindow}
         canReuseImage={canAddImage}
         onReuseImage={reuseImage}
         onOpenImage={openImage}
@@ -348,79 +321,12 @@ export default function App() {
         onCopy={copy}
         onOpenLink={actions.openLink}
       />
-      <section className="input-area">
-        <div className="capture-toolbar">
-          <div className="capture-group">
-            <Button
-              className="capture-button"
-              title="Отправит только новый снимок; текст и очередь останутся"
-              disabled={busy || !s.controls.can_capture}
-              onClick={() => {
-                void actions.capture("quick-region");
-              }}
-            >
-              <Camera size={16} />
-              Снимок
-            </Button>
-            <Menu
-              label="Варианты снимка"
-              className="capture-options"
-              disabled={busy || !s.controls.can_capture}
-              side="top"
-              items={[
-                {
-                  label: "Весь экран и ответ",
-                  title: "Отправит только новый снимок; текст и очередь останутся",
-                  onSelect: () => {
-                    void actions.capture("quick-full");
-                  },
-                },
-              ]}
-            >
-              <ChevronDown size={14} />
-            </Menu>
-            <Button
-              disabled={busy || !s.controls.can_capture}
-              onClick={() => {
-                void actions.capture("queue-region");
-              }}
-            >
-              <Layers size={15} />В очередь
-              {s.queue.length > 0 && (
-                <span className="count" title="Изображений к вопросу, не более 20">
-                  {s.queue.length}
-                </span>
-              )}
-            </Button>
-          </div>
-          <div className="answer-tools">
-            <IconButton
-              label="Скопировать последний код"
-              disabled={!code}
-              onClick={() => {
-                void copy(code);
-              }}
-            >
-              <Code2 size={17} />
-            </IconButton>
-          </div>
-        </div>
+      <section className="input-area" aria-label="Вопрос и вложения">
+        <CaptureToolbar snapshot={s} busy={busy} onQueue={() => setPanel("queue")} onCopy={copy} />
         <p className="visually-hidden" aria-live="polite">
           {s.queue.length ? `К вопросу: ${s.queue.length} из 20 изображений` : "Изображений нет"}
         </p>
-        <AttachmentStrip
-          items={s.queue}
-          onReorder={(ids) => {
-            void actions.reorder(s.active_chat_id, ids);
-          }}
-          disabled={busy || !s.controls.can_switch}
-          onOpen={(id) => {
-            void actions.image(s.active_chat_id, id);
-          }}
-          onRemove={(id) => {
-            void actions.remove(s.active_chat_id, id);
-          }}
-        />
+        {queue}
         {state.editor.replyToID && (
           <AnswerReference
             messages={s.messages}
@@ -455,17 +361,21 @@ export default function App() {
           }}
           onComposition={(v) => client.setComposing(v)}
         />
-        <footer className="status-bar">
+        <footer
+          className={`status-bar ${s.operation.phase !== "idle" || state.submitting ? "working" : ""}`}
+        >
           <span className={`status-dot ${s.operation.phase !== "idle" ? "active" : ""}`} />
-          <span aria-live="polite">{operationLabel}</span>
+          <span className="status-message" title={operationLabel} aria-live="polite">
+            {operationLabel}
+          </span>
           <span className="hide-hint">
             Shift+Enter — новая строка
-            {s.settings.hotkeys.toggle && ` · ${s.settings.hotkeys.toggle} — скрыть`}
+            {toggle && ` · ${toggle} — скрыть`}
           </span>
         </footer>
       </section>
       {panel !== "closed" && (
-        <Drawer title={panelTitle[panel]} onClose={close}>
+        <Drawer key={panel} title={panelTitle[panel]} onClose={close}>
           {panel === "configuration" && (
             <ChatSettings
               loadModels={loadModels}
@@ -580,6 +490,16 @@ export default function App() {
                 }}
               />
               {s.images.length === 0 && <p>Снимков пока нет</p>}
+            </div>
+          )}
+          {panel === "queue" && (
+            <div className="chat-images">
+              <p role="status">
+                {s.queue.length
+                  ? `Будут отправлены с вопросом: ${s.queue.length} из 20. Стрелки меняют порядок.`
+                  : "Вложений нет"}
+              </p>
+              {queue}
             </div>
           )}
         </Drawer>

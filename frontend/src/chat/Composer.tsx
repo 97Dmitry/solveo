@@ -39,7 +39,7 @@ export function Composer({
         rows={1}
         value={text}
         disabled={disabled}
-        placeholder="Задайте вопрос или добавьте снимок…"
+        placeholder="Задайте вопрос…"
         onChange={(e) => onChange(e.target.value)}
         onPaste={(e) => {
           const files = Array.from(e.clipboardData.files);

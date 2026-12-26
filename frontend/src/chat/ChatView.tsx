@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { ArrowDown, Check, Copy, SlidersHorizontal, SquarePen } from "lucide-react";
+import { ArrowDown, Check, Copy, Mic, SlidersHorizontal, SquarePen } from "lucide-react";
 import {
   recoveredText,
   streamText,
@@ -22,6 +22,7 @@ export const ChatView = memo(function ChatView({
   snapshot,
   stream,
   onConfigure,
+  onShowAudio,
   onOpenImage,
   onReuseImage,
   canReuseImage = false,
@@ -43,6 +44,7 @@ export const ChatView = memo(function ChatView({
   snapshot: Snapshot;
   stream: StreamSnapshot;
   onConfigure: () => void;
+  onShowAudio?: () => void;
   onOpenImage: (id: string) => void;
   onReuseImage?: (id: string) => void;
   canReuseImage?: boolean;
@@ -80,6 +82,10 @@ export const ChatView = memo(function ChatView({
     return () => observer.disconnect();
   }, [follow]);
   const last = snapshot.messages.at(-1);
+  const context = snapshot.config.context || snapshot.config.position;
+  const hasContext = context || snapshot.config.instructions || snapshot.context_files.length > 0;
+  const quickKey =
+    !snapshot.hotkey_errors["quick-region"] && snapshot.settings.hotkeys["quick-region"];
   return (
     <div className="chat-container">
       {searchFocus > 0 && onSearchClose && (
@@ -103,37 +109,39 @@ export const ChatView = memo(function ChatView({
       >
         {snapshot.messages.length === 0 ? (
           <div className="empty-chat">
-            <div className="empty-mark">S</div>
-            <h1>{snapshot.config.context ? "Всё готово к работе" : "С чего начнём?"}</h1>
-            <p>
-              {snapshot.config.context
-                ? "Контекст сохранён. Отправьте вопрос или снимок задания."
-                : "Подготовьте контекст заранее или сразу задайте вопрос."}
-            </p>
-            {snapshot.config.context ? (
+            <h2>{hasContext ? "Контекст сохранён" : "С чего начнём?"}</h2>
+            <p>Задайте вопрос внизу или отправьте снимок экрана.</p>
+            {context && (
               <div className="context-preview">
-                <span>Контекст чата</span>
-                <p>{snapshot.config.context}</p>
+                <p>{context}</p>
               </div>
-            ) : (
-              <Button
-                className="prepare-button"
-                disabled={!snapshot.controls.can_edit_config}
-                onClick={onConfigure}
-              >
-                <SlidersHorizontal size={16} />
-                Подготовить чат
-              </Button>
             )}
-            {snapshot.settings.hotkeys["quick-region"] && (
-              <div className="shortcut-card">
-                {snapshot.settings.hotkeys["quick-region"].split("+").map((key, i) => (
-                  <span key={key} className="shortcut-key">
-                    {i > 0 && <span>+</span>}
-                    <kbd>{key}</kbd>
+            <div className="start-actions">
+              <Button disabled={!snapshot.controls.can_switch} onClick={onConfigure}>
+                <SlidersHorizontal size={18} />
+                <span>
+                  {hasContext ? "Контекст чата" : "Подготовить чат"}
+                  <small>
+                    {snapshot.context_files.length
+                      ? `Файлов: ${snapshot.context_files.length}`
+                      : "Профиль, файлы и инструкции"}
+                  </small>
+                </span>
+              </Button>
+              {onShowAudio && (
+                <Button onClick={onShowAudio}>
+                  <Mic size={18} />
+                  <span>
+                    Открыть окно речи
+                    <small>Реплики, встречи и автоответы</small>
                   </span>
-                ))}
-                <span>снимок и ответ</span>
+                </Button>
+              )}
+            </div>
+            {quickKey && snapshot.controls.can_capture && (
+              <div className="shortcut-card">
+                <kbd>{quickKey}</kbd>
+                <span>Снимок области и ответ</span>
               </div>
             )}
           </div>

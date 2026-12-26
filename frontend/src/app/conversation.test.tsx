@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import App from "./App";
@@ -15,7 +15,7 @@ const transport = vi.hoisted(() => ({
 }));
 vi.mock("../bridge/wails", async () => {
   const { SolveoClient } = await import("../bridge/client");
-  const { snapshotFixture } = await import("../bridge/test-fixture");
+  const { snapshotFixture, audioFixture } = await import("../bridge/test-fixture");
   return {
     client: new SolveoClient({
       snapshot: async () => snapshotFixture(),
@@ -23,7 +23,7 @@ vi.mock("../bridge/wails", async () => {
       setDraft: async () => {},
       submit: transport.submit,
       streamSnapshot: async () => ({ revision: 0, blocks: [] }),
-      audioSnapshot: async () => ({}),
+      audioSnapshot: async () => audioFixture(),
       submitTranscript: async () => "op",
       on: (name, cb) => {
         transport.listeners.set(name, cb);
@@ -177,7 +177,7 @@ it("connects composer and historical image actions to the active chat", async ()
 
 it("opens detached audio without placing a panel in the conversation", async () => {
   render(<App />);
-  const button = await screen.findByRole("button", { name: "Распознавание речи" });
+  const button = await screen.findByRole("button", { name: "Речь: открыть окно распознавания" });
   await userEvent.click(button);
   expect(transport.showAudio).toHaveBeenCalled();
   expect(screen.queryByRole("region", { name: "Распознавание речи" })).toBeNull();
@@ -194,6 +194,55 @@ it("offers full-screen capture from the snapshot menu", async () => {
   expect(screen.queryByRole("menuitem")).toBeNull();
 });
 
+it("distinguishes quick sending from queueing and does not advertise unavailable hotkeys", async () => {
+  render(<App />);
+  const input = await screen.findByRole("textbox", { name: "Вопрос" });
+  expect(document.activeElement).toBe(input);
+  const fixture = snapshotFixture();
+  act(() =>
+    transport.listeners.get("solveo:state")?.({
+      ...fixture,
+      revision: 301,
+      hotkey_errors: { "quick-region": "Сочетание занято", toggle: "Сочетание занято" },
+    }),
+  );
+  const send = screen.getByRole("button", { name: "Снимок и ответ" });
+  expect(send.title).not.toContain("Ctrl+Alt+S");
+  expect(screen.queryByText(/Ctrl\+Alt\+O/)).toBeNull();
+  fireEvent.click(send);
+  expect(transport.capture).toHaveBeenLastCalledWith("quick-region");
+  const queue = screen.getByRole("button", { name: "Добавить снимок" });
+  expect(queue.title).toContain("Ctrl+Alt+A");
+  fireEvent.click(queue);
+  expect(transport.capture).toHaveBeenLastCalledWith("queue-region");
+});
+
+it("keeps the queue available for review and reordering at capacity", async () => {
+  render(<App />);
+  await screen.findByRole("textbox", { name: "Вопрос" });
+  const fixture = snapshotFixture();
+  const queue = Array.from({ length: 20 }, (_, i) => ({
+    id: `image${i}`,
+    url: `/attachments/first/image${i}`,
+    label: `Файл ${i + 1}`,
+  }));
+  act(() =>
+    transport.listeners.get("solveo:state")?.({
+      ...fixture,
+      revision: 302,
+      controls: { ...fixture.controls, can_capture: false },
+      queue,
+    }),
+  );
+  expect(screen.getByRole("button", { name: "Добавить снимок" })).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("button", { name: "Вложения к вопросу: 20 из 20" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Вложения к вопросу" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Раньше: Файл 20" }));
+  const order = queue.map((item) => item.id);
+  order.splice(18, 2, "image19", "image18");
+  expect(transport.reorder).toHaveBeenCalledWith("first", order);
+});
+
 it("opens help from the header and edits shortcuts on the settings tab", async () => {
   Element.prototype.scrollTo = vi.fn();
   render(<App />);
@@ -204,4 +253,29 @@ it("opens help from the header and edits shortcuts on the settings tab", async (
   await user.click(screen.getByRole("button", { name: "Изменить сочетания" }));
   expect(screen.getByRole("heading", { name: "Настройки Solveo" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: "Клавиши" }).getAttribute("aria-selected")).toBe("true");
+});
+
+it("keeps all errors readable and routes an unsaved answer to recovery", async () => {
+  render(<App />);
+  const input = await screen.findByRole("textbox", { name: "Вопрос" });
+  const fixture = snapshotFixture();
+  act(() =>
+    transport.listeners.get("solveo:state")?.({
+      ...fixture,
+      revision: 303,
+      operation: { phase: "save-pending", id: "save", kind: "submit", message: "Ответ в памяти" },
+      controls: { ...fixture.controls, can_discard: true, can_submit: false },
+      error: "Ошибка записи ответа",
+      work_error: "Ошибка записи черновика",
+      diagnostics: { ...fixture.diagnostics, crash_notice: true },
+    }),
+  );
+  expect(input).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("button", { name: /Ошибка записи ответа.*Все \(3\)/ }));
+  const dialog = within(screen.getByRole("dialog", { name: "Уведомления" }));
+  expect(dialog.getByText("Ошибка записи черновика")).toBeTruthy();
+  expect(dialog.getByText(/Прошлый запуск/)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Восстановление" }));
+  expect(screen.queryByRole("dialog", { name: "Уведомления" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Повторить сохранение" })).toBeTruthy();
 });
