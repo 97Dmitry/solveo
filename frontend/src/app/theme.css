@@ -2008,6 +2008,8 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  padding: 16px 22px 24px;
+  overflow-wrap: anywhere;
 }
 .help-panel h3 {
   margin: 0 0 6px;
@@ -2029,7 +2031,7 @@ input[type="range"] {
 }
 .help-key {
   display: grid;
-  grid-template-columns: minmax(7.5em, max-content) 1fr;
+  grid-template-columns: minmax(7.5em, 33%) minmax(0, 1fr);
   gap: 4px 12px;
   align-items: baseline;
 }
@@ -2050,6 +2052,7 @@ input[type="range"] {
 }
 .help-panel kbd {
   display: inline-block;
+  max-width: 100%;
   padding: 1px 6px;
   border: 1px solid var(--line);
   border-bottom-width: 2px;
@@ -2061,7 +2064,7 @@ input[type="range"] {
     "Cascadia Mono",
     Consolas,
     monospace;
-  white-space: nowrap;
+  white-space: normal;
 }
 .help-unassigned {
   color: var(--muted);
@@ -2083,7 +2086,10 @@ input[type="range"] {
   line-height: 1.5;
 }
 @container drawer (width < 420px) {
+  .help-panel {
+    padding: 10px 12px 18px;
+  }
   .help-key {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
