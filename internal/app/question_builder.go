@@ -281,6 +281,7 @@ func (c *Controller) analyzeQuestion() {
 	claimed := c.question.prepCancel
 	c.question.prepCancel = nil
 	c.question.prepGen++
+	logContent := c.logContent.Load()
 	c.workers.Add(1)
 	c.mu.Unlock()
 	go func() {
@@ -302,7 +303,7 @@ func (c *Controller) analyzeQuestion() {
 				b.RetryIfNewSystemSpeech(in.End)
 			}
 		} else {
-			c.logger.Info("question analysis finished", append(attrs, "has_question", result.HasQuestion, "ready", result.Ready, "follow_up", result.FollowUp, "sources", len(result.SourceIDs), c.content("question", result.Text))...)
+			c.logger.Info("question analysis finished", append(attrs, "has_question", result.HasQuestion, "ready", result.Ready, "follow_up", result.FollowUp, "sources", len(result.SourceIDs), c.requestContent(logContent, "question", result.Text))...)
 		}
 		if claimed != nil {
 			claimed()

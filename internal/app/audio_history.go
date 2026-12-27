@@ -179,9 +179,6 @@ func (c *Controller) historyBudgetLocked(doc *audioHistoryDoc, value any) bool {
 	return true
 }
 func (c *Controller) recordAudioFinalLocked(stream string, segment TranscriptSegment) {
-	if c.logContent.Load() {
-		c.logger.Info("transcript final", "track", segment.Track, "utterance", segment.ID, c.content("text", segment.Text))
-	}
 	h := &c.audio.history
 	id := h.utterances[segment.ID]
 	if id == "" {

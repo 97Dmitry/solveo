@@ -7,11 +7,16 @@ import (
 	"github.com/97Dmitry/solveo/internal/questionbuilder"
 )
 
-// Keep ownership independently of the visible transcript: a row may be
-// cleared or evicted while the builder still waits for the recognizer.
+// Keep ownership and logging consent independently of the visible transcript:
+// a row may be cleared or evicted before the recognizer finishes.
+type pendingUtterance struct {
+	chatID     string
+	logContent bool
+}
+
 type audioTrack struct {
 	name     string
-	pending  map[string]string // utterance ID → chat ID; nil after stream end
+	pending  map[string]pendingUtterance // nil after stream end
 	speaking string
 	// One interval per affected pending utterance. "" is reserved for
 	// a loss before the recognizer has announced the next utterance.
@@ -19,7 +24,7 @@ type audioTrack struct {
 }
 
 func newAudioTrack(name string) *audioTrack {
-	return &audioTrack{name: name, pending: make(map[string]string), gaps: make(map[string]*gapNotice)}
+	return &audioTrack{name: name, pending: make(map[string]pendingUtterance), gaps: make(map[string]*gapNotice)}
 }
 
 func (a *audioState) trackName(stream string) string {
@@ -85,7 +90,7 @@ func (c *Controller) noteLostBacklog(stream string, framesLost bool) {
 
 func (c *Controller) markAudioGapLocked(t *audioTrack, id string, start, end time.Time) {
 	a := &c.audio
-	owner := t.pending[id]
+	owner := t.pending[id].chatID
 	if owner == "" {
 		owner = a.history.chatID
 	}
@@ -225,8 +230,8 @@ func (c *Controller) endSpeechStream(stream string) {
 		return
 	}
 	c.mu.Lock()
-	for id, owner := range pending {
-		if b := c.question.builders[owner]; b != nil {
+	for id, utterance := range pending {
+		if b := c.question.builders[utterance.chatID]; b != nil {
 			b.Interrupt(id)
 		}
 	}

@@ -42,6 +42,21 @@ func TestChatAudioHistoryMergesStopsAndReloadsWithoutStartingSTT(t *testing.T) {
 		t.Fatal("history restarted recognition")
 	}
 }
+func TestPendingSpeechKeepsOwnerWithoutArchive(t *testing.T) {
+	h := setupAudio(t)
+	h.listen(t)
+	stream := h.session.stream("system")
+	h.c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: "previous", Kind: stt.KindPartial, Revision: 1, Text: "earlier"})
+	if _, err := h.c.NewChat(); err != nil {
+		t.Fatal(err)
+	}
+	h.c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: "previous", Kind: stt.KindFinal, Revision: 2, Text: "earlier final"})
+	h.c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: "next", Kind: stt.KindFinal, Revision: 1, Text: "current"})
+	if got := segments(h.c.AudioSnapshot()); got != "system=current" {
+		t.Fatalf("previous chat speech reached new transcript: %s", got)
+	}
+}
+
 func TestChatAudioHistorySwitchKeepsStartedUtteranceWithOldChat(t *testing.T) {
 	archive := audiohistory.New(t.TempDir())
 	h := setupAudioHistory(t, archive)

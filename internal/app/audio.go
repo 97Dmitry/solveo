@@ -1057,10 +1057,17 @@ func (c *Controller) applyAudioUpdate(u stt.Update) {
 	if i >= 0 && (a.segments[i].Final || u.Kind == stt.KindStarted || u.Revision <= a.revisions[u.UtteranceID]) {
 		return
 	}
-	ownerChat = a.history.utteranceChats[u.UtteranceID]
-	if ownerChat == "" {
-		ownerChat = a.history.chatID
+	utterance, pending := source.pending[u.UtteranceID]
+	if !pending {
+		utterance.chatID = a.history.utteranceChats[u.UtteranceID]
+		if utterance.chatID == "" {
+			utterance.chatID = a.history.chatID
+		}
+		// A late final may replace an interrupted row, but we no longer
+		// know if logging was allowed when that utterance began.
+		utterance.logContent = source.pending != nil && c.logContent.Load()
 	}
+	ownerChat = utterance.chatID
 	notices = c.takeGapsLocked(u.StreamID, source)
 	gap := source.utteranceGap(ownerChat, u.UtteranceID, final, text != "")
 	at := a.history.started[u.UtteranceID]
@@ -1070,8 +1077,11 @@ func (c *Controller) applyAudioUpdate(u stt.Update) {
 	if final {
 		delete(source.pending, u.UtteranceID)
 		delete(a.history.started, u.UtteranceID)
-	} else if !incomplete {
-		source.pending[u.UtteranceID] = ownerChat
+		if text != "" && utterance.logContent && c.logContent.Load() {
+			c.logger.Info("transcript final", "track", track, "utterance", u.UtteranceID, c.content("text", text))
+		}
+	} else if !incomplete && !pending {
+		source.pending[u.UtteranceID] = utterance
 	}
 	if !incomplete {
 		observed = &questionbuilder.Segment{ID: u.UtteranceID, Track: track, Text: text, At: at, Final: final, Gap: gap}
