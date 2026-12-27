@@ -391,7 +391,8 @@ func (a *assembler) finish() []stt.Update {
 }
 
 func (a *assembler) apply(ev xaiEvent) []stt.Update {
-	if strings.TrimSpace(ev.Text) == "" && !(ev.IsFinal && ev.SpeechFinal) {
+	complete := ev.IsFinal && ev.SpeechFinal
+	if strings.TrimSpace(ev.Text) == "" && !complete {
 		return nil
 	}
 	var out []stt.Update
@@ -404,7 +405,7 @@ func (a *assembler) apply(ev xaiEvent) []stt.Update {
 	}
 	text := a.with(ev.Text)
 	switch {
-	case ev.IsFinal && ev.SpeechFinal:
+	case complete:
 		out = append(out, a.update(stt.KindFinal, text, ev))
 		a.active, a.locked = false, ""
 	case ev.IsFinal:

@@ -90,7 +90,7 @@ func cleanupEntries(root *os.Root, name string) ([]os.DirEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	return dir.ReadDir(-1)
 }
 
@@ -219,7 +219,7 @@ func installImage(root *os.Root, name, src string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if errors.Is(err, os.ErrExist) {
 		return false, verifyImage(root, name, in)
@@ -250,7 +250,7 @@ func verifyImage(root *os.Root, name string, src *os.File) error {
 	if err != nil {
 		return err
 	}
-	defer previous.Close()
+	defer func() { _ = previous.Close() }()
 	var a, b [32 << 10]byte
 	for left := source.Size(); left > 0; {
 		n := min(left, int64(len(a)))
