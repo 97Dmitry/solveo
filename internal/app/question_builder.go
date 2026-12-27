@@ -166,20 +166,22 @@ func (c *Controller) scheduleQuestionLocked() {
 	c.question.timer = time.AfterFunc(delay, c.analyzeQuestion)
 }
 func (c *Controller) observeQuestion(chatID string, s questionbuilder.Segment) {
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return
+	if c.observeChatQuestion(chatID, s) && c.autoAnswers != nil && s.Track == "system" {
+		c.autoAnswers.observeAutoQuestion(s)
 	}
-	defer func() {
-		c.mu.Unlock()
-		if a := c.autoAnswers; a != nil && s.Track == "system" {
-			a.observeAutoQuestion(s)
-		}
-	}()
+}
+
+// A buffered final still belongs to the original chat. Only a live source
+// may also contribute to the currently armed automatic session.
+func (c *Controller) observeChatQuestion(chatID string, s questionbuilder.Segment) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
 	b := c.question.builders[chatID]
 	if b == nil {
-		return
+		return true
 	}
 	b.Observe(s)
 	if v := b.View(); v.Error != "" {
@@ -194,6 +196,7 @@ func (c *Controller) observeQuestion(chatID string, s questionbuilder.Segment) {
 		c.scheduleQuestionLocked()
 		c.scheduleAutomaticQuestionLocked()
 	}
+	return true
 }
 
 func (c *Controller) observeAutoQuestion(s questionbuilder.Segment) {
@@ -204,6 +207,12 @@ func (c *Controller) observeAutoQuestion(s questionbuilder.Segment) {
 		return
 	}
 	b := c.questionLocked()
+	if s.Gap.Track == "system" {
+		// A restart can precede the final event of a damaged utterance.
+		// Leave it for manual review without blocking subsequent questions.
+		b.Interrupt(s.ID)
+		return
+	}
 	substantive := s.Final && !questionbuilder.IsFiller(s.Text)
 	if s.Final && !substantive {
 		// Let a final clear its partial without turning noise into new evidence.
@@ -275,6 +284,7 @@ func (c *Controller) analyzeQuestion() {
 	claimed := c.question.prepCancel
 	c.question.prepCancel = nil
 	c.question.prepGen++
+	logContent := c.logContent.Load()
 	c.workers.Add(1)
 	c.mu.Unlock()
 	go func() {
@@ -296,7 +306,7 @@ func (c *Controller) analyzeQuestion() {
 				b.RetryIfNewSystemSpeech(in.End)
 			}
 		} else {
-			c.logger.Info("question analysis finished", append(attrs, "has_question", result.HasQuestion, "ready", result.Ready, "follow_up", result.FollowUp, "sources", len(result.SourceIDs), c.content("question", result.Text))...)
+			c.logger.Info("question analysis finished", append(attrs, "has_question", result.HasQuestion, "ready", result.Ready, "follow_up", result.FollowUp, "sources", len(result.SourceIDs), c.requestContent(logContent, "question", result.Text))...)
 		}
 		if claimed != nil {
 			claimed()
@@ -314,7 +324,7 @@ func (c *Controller) acceptQuestionLocked(cmd QuestionCommand) (questionbuilder.
 	if cmd.ChatID != c.active.ID || cmd.ID != v.ID || cmd.Version != v.Version {
 		return questionbuilder.Card{}, ErrStale
 	}
-	if !v.CanSend {
+	if !v.CanSend || (!v.Manual && c.pendingSystemGaps.Load() != 0) {
 		return questionbuilder.Card{}, errors.New("Вопрос ещё уточняется или требует ручного сохранения")
 	}
 	return v.Card, nil
@@ -357,7 +367,7 @@ func (c *Controller) QuestionCommand(cmd QuestionCommand) error {
 	if cmd.Action == "enable" || cmd.Action == "auto-on" {
 		c.audio.mu.Lock()
 		for _, s := range c.audio.segments {
-			if !s.Final {
+			if !s.Final && !s.Incomplete {
 				excluded = append(excluded, s.ID)
 			}
 		}
@@ -411,6 +421,9 @@ func (c *Controller) QuestionCommand(cmd QuestionCommand) error {
 			return err
 		}
 	case "confirm":
+		if c.pendingSystemGaps.Load() != 0 {
+			return ErrStale
+		}
 		if err := b.Confirm(); err != nil {
 			return err
 		}

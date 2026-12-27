@@ -156,43 +156,47 @@ export function ProfileControls({
   return (
     <section className="profile-controls" aria-label="Профили преднастройки">
       {snapshot.profiles_error && <p role="alert">{snapshot.profiles_error}</p>}
-      <div className="profile-row">
-        <label>
-          Профиль подготовки
-          <select
-            value={
-              confirmation?.kind === "load" ? confirmation.profile.id : selected ? selectedID : ""
+      {snapshot.profiles.length > 0 && (
+        <div className="profile-row">
+          <label>
+            Профиль подготовки
+            <select
+              value={
+                confirmation?.kind === "load" ? confirmation.profile.id : selected ? selectedID : ""
+              }
+              disabled={libraryBlocked}
+              onChange={(e) => selectProfile(e.target.value)}
+            >
+              <option value="">Выберите профиль</option>
+              {snapshot.profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} · {new Date(p.updated_at).toLocaleString("ru-RU")}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button
+            disabled={
+              libraryBlocked || !selected || !canUseConfig(selected.config) || confirmation !== null
             }
-            disabled={libraryBlocked}
-            onChange={(e) => selectProfile(e.target.value)}
+            title="Создать новый чат с сохранённой версией профиля"
+            onClick={() => request("new")}
           >
-            <option value="">
-              {snapshot.profiles.length ? "Выберите профиль" : "Профилей пока нет"}
-            </option>
-            {snapshot.profiles.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {new Date(p.updated_at).toLocaleString("ru-RU")}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Button
-          disabled={
-            libraryBlocked || !selected || !canUseConfig(selected.config) || confirmation !== null
-          }
-          title="Создать новый чат с сохранённой версией профиля"
-          onClick={() => request("new")}
-        >
-          Новый чат из профиля
-        </Button>
-      </div>
+            Новый чат из профиля
+          </Button>
+        </div>
+      )}
       {selected && !canUseConfig(selected.config) && (
         <p role="alert">
           Модель или reasoning профиля недоступны. Исправьте параметры в форме и обновите профиль.
         </p>
       )}
       <details className="profile-manage">
-        <summary>Сохранить или изменить профиль</summary>
+        <summary>
+          {snapshot.profiles.length
+            ? "Сохранить или изменить профиль"
+            : "Сохранить настройки как профиль"}
+        </summary>
         <p className="form-intro">
           Профиль хранит поля подготовки ниже. Новый чат получает его копию и текущие общие
           инструкции; изменение профиля не меняет созданные чаты.

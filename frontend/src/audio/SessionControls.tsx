@@ -1,9 +1,51 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Mic, Settings2, Square } from "lucide-react";
-import type { AudioState } from "../bridge/state";
+import { errorText, type AudioState } from "../bridge/state";
+import { meetingBridge } from "../bridge/wails";
 import { Button } from "../ui/Button";
 import type { AudioActions } from "./actions";
 import { checksPassed } from "./readiness";
+
+export function RecordingControls({
+  id,
+  onError,
+}: {
+  id: string;
+  onError: (error: string) => void;
+}) {
+  const [stopping, setStopping] = useState(false);
+  const stop = async () => {
+    setStopping(true);
+    onError("");
+    try {
+      await meetingBridge.command({ action: "stop", id, title: "", tracks: [], partial: false });
+      // Keep Stop disabled until the parent publishes the end of this recording.
+    } catch (e) {
+      setStopping(false);
+      onError(errorText(e));
+    }
+  };
+  return (
+    <div className="session-bar">
+      <span className="session-indicator recording" role="status">
+        <span className="session-dot" aria-hidden="true" />
+        {stopping ? "Сохраняю…" : "Идёт запись"}
+      </span>
+      <Button
+        className="stop-capture"
+        aria-label="Остановить запись"
+        title="Остановить запись"
+        disabled={stopping}
+        onClick={() => void stop()}
+      >
+        <Square size={13} />
+        <span>
+          Остановить<span className="stop-suffix"> запись</span>
+        </span>
+      </Button>
+    </div>
+  );
+}
 
 function stateLabel(audio: AudioState) {
   if (audio.listening) {
@@ -34,7 +76,8 @@ export function SessionControls({
   actions: AudioActions;
   onSetup: () => void;
 }) {
-  const needsCheck = audio.available && audio.checks.length === 0 && audio.busy === "";
+  const needsCheck =
+    audio.available && audio.checks.length === 0 && audio.busy === "" && audio.model !== "ready";
   const { refresh } = actions;
   // A later empty list means a check is already running.
   const asked = useRef("");
@@ -57,7 +100,7 @@ export function SessionControls({
   let action = null;
   if (audio.listening)
     action = (
-      <Button className="listening" disabled={disabled} onClick={actions.stopListening}>
+      <Button className="stop-capture" disabled={disabled} onClick={actions.stopListening}>
         <Square size={13} />
         Остановить
       </Button>
@@ -76,7 +119,7 @@ export function SessionControls({
         {audio.provider.start_label}
       </Button>
     );
-  else if (audio.checks.length > 0)
+  else
     action = (
       <Button onClick={onSetup}>
         <Settings2 size={15} />
@@ -94,7 +137,7 @@ export function SessionControls({
           {audio.provider.label}
         </span>
         {audio.busy !== "" && (
-          <span className="audio-progress" aria-live="polite">
+          <span className="audio-progress" aria-live="polite" title={audio.progress}>
             {audio.progress || "Выполняется…"}
           </span>
         )}

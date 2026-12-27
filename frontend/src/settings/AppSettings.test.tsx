@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { AppSettings } from "./AppSettings";
@@ -13,8 +13,23 @@ const connection = () => ({
   loadAccount: vi.fn(async () => ({ signed_in: false, kind: "" })),
   onLogin: vi.fn(),
   onCancelLogin: vi.fn(),
+  onCancelCheck: vi.fn(),
   onOpenLink: vi.fn(),
 });
+function options() {
+  return {
+    snapshot: snapshotFixture(),
+    hotkeyActions: hotkeyBridge,
+    connection: connection(),
+    onSettings: vi.fn(),
+    onCheck: vi.fn(),
+    onLog: vi.fn(),
+    diagnostics: { onOpenLogs: vi.fn(), onArchive: vi.fn() },
+    onRetrySave: vi.fn(),
+    onDiscard: vi.fn(),
+    onExit: vi.fn(),
+  };
+}
 it("changes interface scale independently of text size and restores the saved value", async () => {
   const snapshot = snapshotFixture();
   snapshot.settings.ui_scale = 125;
@@ -57,7 +72,9 @@ it("shows the device-code login from Go state and refreshes the account", async 
   );
   const { rerender } = render(view(snapshot));
   expect(screen.queryByRole("checkbox", { name: /потоковый/ })).toBeNull();
-  await userEvent.click(await screen.findByText("Войти в Codex"));
+  expect(actions.loadAccount).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("tab", { name: "Подключение" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Войти в Codex" }));
   expect(actions.onLogin).toHaveBeenCalled();
   rerender(
     view({
@@ -78,6 +95,102 @@ it("shows the device-code login from Go state and refreshes the account", async 
   rerender(view({ ...snapshot, login: { id: "l", url: "", code: "", state: "done", error: "" } }));
   expect(await screen.findByText("Вход выполнен (chatgpt)")).toBeTruthy();
   expect(screen.queryByText("Войти в Codex")).toBeNull();
+});
+
+it("allows retrying account discovery and exposes the connection check in the current panel", async () => {
+  const props = options();
+  props.connection.loadAccount.mockRejectedValueOnce(new Error("Нет данных о входе"));
+  const { rerender } = render(<AppSettings {...props} initialTab="connection" />);
+  expect(await screen.findByText("Нет данных о входе")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Проверить вход ещё раз" }));
+  expect(await screen.findByText("Вход не выполнен")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Проверить соединение" }));
+  expect(props.onCheck).toHaveBeenCalledOnce();
+  const check = {
+    ...props.snapshot,
+    operation: { kind: "check", id: "abc", phase: "requesting", message: "Проверяю соединение" },
+    controls: { ...props.snapshot.controls, can_cancel: true, can_submit: false },
+  } satisfies typeof props.snapshot;
+  rerender(<AppSettings {...props} snapshot={check} />);
+  expect(screen.getByText("Проверяю соединение")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Отменить проверку" }));
+  expect(props.connection.onCancelCheck).toHaveBeenCalledWith("abc");
+  const operation = { ...props.snapshot.operation, kind: "check" };
+  rerender(
+    <AppSettings
+      {...props}
+      snapshot={{
+        ...props.snapshot,
+        operation: { ...operation, error: "Нет сети" },
+        error: "Другая ошибка",
+      }}
+    />,
+  );
+  expect(screen.getByText("Нет сети")).toBeTruthy();
+  rerender(
+    <AppSettings
+      {...props}
+      snapshot={{
+        ...props.snapshot,
+        operation: { ...operation, message: "Соединение работает" },
+        error: "Другая ошибка",
+      }}
+    />,
+  );
+  expect(screen.getByText(/Соединение работает/)).toBeTruthy();
+});
+
+it("commits only changed slider values and stays in sync with Go after a failed save", async () => {
+  const props = options();
+  const { rerender } = render(<AppSettings {...props} />);
+  const slider = screen.getByRole<HTMLInputElement>("slider");
+  fireEvent.keyUp(slider, { key: "Tab" });
+  fireEvent.pointerUp(slider);
+  expect(props.onSettings).not.toHaveBeenCalled();
+  fireEvent.change(slider, { target: { value: "29" } });
+  fireEvent.pointerUp(slider);
+  fireEvent.blur(slider);
+  expect(props.onSettings).toHaveBeenCalledExactlyOnceWith({
+    ...props.snapshot.settings,
+    font_size: 29,
+  });
+  rerender(<AppSettings {...props} busy />);
+  expect(screen.getByLabelText("Масштаб интерфейса")).toHaveProperty("disabled", true);
+  rerender(<AppSettings {...props} />);
+  expect(slider.value).toBe(String(props.snapshot.settings.font_size));
+  await userEvent.click(screen.getByRole("tab", { name: "Ответы" }));
+  await userEvent.type(screen.getByLabelText("Общие инструкции"), "Без примеров");
+  rerender(<AppSettings {...props} busy />);
+  expect(screen.getByText("Сохранить общие инструкции")).toHaveProperty("disabled", true);
+  rerender(<AppSettings {...props} />);
+  expect(screen.getByLabelText("Общие инструкции")).toHaveProperty("value", "Без примеров");
+});
+
+it("confirms discarding only the same pending result, with cancel focused by default", async () => {
+  const props = options();
+  props.snapshot.controls.can_discard = true;
+  props.snapshot.operation = { kind: "submit", id: "a", phase: "save-pending", message: "" };
+  const { rerender } = render(<AppSettings {...props} />);
+  const start = () => screen.getByRole("button", { name: /Новый чат/ });
+  await userEvent.click(start());
+  expect(props.onDiscard).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Отмена" }));
+  await userEvent.keyboard("{Escape}");
+  expect(document.activeElement).toBe(start());
+  await userEvent.click(start());
+  const changed = { ...props.snapshot, operation: { ...props.snapshot.operation, id: "b" } };
+  rerender(<AppSettings {...props} snapshot={changed} />);
+  expect(screen.queryByRole("button", { name: "Отбросить ответ" })).toBeNull();
+  rerender(<AppSettings {...props} snapshot={changed} busy />);
+  expect(start()).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "Повторить сохранение" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  rerender(<AppSettings {...props} snapshot={changed} />);
+  await userEvent.click(start());
+  await userEvent.click(screen.getByRole("button", { name: "Отбросить ответ" }));
+  expect(props.onDiscard).toHaveBeenCalledOnce();
 });
 
 it("saves global instructions explicitly without checking the model connection", async () => {
@@ -144,6 +257,7 @@ it("keeps newer edits while a settings save completes", async () => {
 it("shows save recovery above the tabs and keeps exit in general settings", async () => {
   const snapshot = snapshotFixture();
   snapshot.controls.can_discard = true;
+  snapshot.operation.phase = "save-pending";
   const retry = vi.fn();
   const exit = vi.fn();
   render(

@@ -66,9 +66,10 @@ func (p *Provider) handshake(ctx context.Context, key string, query url.Values) 
 	})
 	if err != nil {
 		if resp == nil {
-			return nil, fmt.Errorf("нет доступа к api.x.ai: %v", err)
+			// Transport errors may contain the URL with private dictionary terms.
+			return nil, errors.New("нет доступа к api.x.ai: проверьте подключение к сети")
 		}
-		reason := responseReason(resp)
+		reason := responseReason(resp, key)
 		switch resp.StatusCode {
 		case http.StatusUnauthorized:
 			return nil, errRejected
@@ -81,12 +82,22 @@ func (p *Provider) handshake(ctx context.Context, key string, query url.Values) 
 	return conn, nil
 }
 
-// responseReason extracts xAI's error text from a rejected handshake; request headers never appear in it.
-func responseReason(resp *http.Response) string {
+func redactKey(message, key string) string {
+	if key == "" {
+		return message
+	}
+	return strings.ReplaceAll(message, key, "[скрыто]")
+}
+
+// A proxy or provider may echo credentials in its reply. Redact before clipping.
+func responseReason(resp *http.Response, key string) string {
 	if resp.Body == nil {
 		return http.StatusText(resp.StatusCode)
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1025))
+	if err != nil || len(body) > 1024 {
+		return http.StatusText(resp.StatusCode)
+	}
 	var parsed struct {
 		Error   any    `json:"error"`
 		Message string `json:"message"`
@@ -94,17 +105,17 @@ func responseReason(resp *http.Response) string {
 	if json.Unmarshal(body, &parsed) == nil {
 		switch e := parsed.Error.(type) {
 		case string:
-			return e
+			return redactKey(e, key)
 		case map[string]any:
 			if m, ok := e["message"].(string); ok {
-				return m
+				return redactKey(m, key)
 			}
 		}
 		if parsed.Message != "" {
-			return parsed.Message
+			return redactKey(parsed.Message, key)
 		}
 	}
-	text := strings.TrimSpace(string(body))
+	text := redactKey(strings.TrimSpace(string(body)), key)
 	if r := []rune(text); len(r) > 200 {
 		text = string(r[:200]) + "…"
 	}

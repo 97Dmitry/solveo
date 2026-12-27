@@ -44,6 +44,7 @@ func (c *Controller) startAutoRevisionLocked(doc chat.Chat, index int, card ques
 		automaticQuestion: automatic,
 		cancel:            cancel,
 		started:           time.Now(),
+		logContent:        c.logContent.Load(),
 	}
 	if automatic {
 		c.question.autoRefinement = nil

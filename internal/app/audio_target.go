@@ -18,7 +18,7 @@ type AudioTarget struct {
 	UIScale  int
 	// Dictionary is the saved recognition dictionary edited in the speech window.
 	Dictionary []string
-	// SendHotkey is the shortcut of «send new phrases», shown as a hint ("" when unassigned).
+	// SendHotkey is the current «send new phrases» shortcut, empty while unavailable.
 	SendHotkey string
 }
 
@@ -30,7 +30,17 @@ func (c *Controller) AudioWindowTarget() AudioTarget {
 	if dictionary == nil {
 		dictionary = []string{}
 	}
-	return AudioTarget{Question: c.questionSnapshotLocked(), Pinned: c.settings.AlwaysOnTop, ChatID: c.active.ID, Title: c.active.Title, CanSend: idle && c.pending == nil && c.active.ProviderID == c.deps.Provider.Describe().ID, Disabled: !idle, Theme: c.settings.Theme, UIScale: c.settings.UIScale, Dictionary: dictionary, SendHotkey: c.settings.Hotkeys[hotkeys.SendTranscript]}
+	var sendHotkey string
+	if !c.hotkeysSuspended && c.hotkeyErrors[hotkeys.SendTranscript] == "" {
+		sendHotkey = c.settings.Hotkeys[hotkeys.SendTranscript]
+	}
+	return AudioTarget{
+		Question: c.questionSnapshotLocked(), Pinned: c.settings.AlwaysOnTop,
+		ChatID: c.active.ID, Title: c.active.Title,
+		CanSend:  idle && c.pending == nil && c.active.ProviderID == c.deps.Provider.Describe().ID,
+		Disabled: !idle, Theme: c.settings.Theme, UIScale: c.settings.UIScale,
+		Dictionary: dictionary, SendHotkey: sendHotkey,
+	}
 }
 
 // SetContextPhrases saves the recognition dictionary. It is the only writer of

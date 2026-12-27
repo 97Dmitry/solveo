@@ -10,6 +10,7 @@ import (
 
 	"github.com/97Dmitry/solveo/internal/audiohistory"
 	"github.com/97Dmitry/solveo/internal/chat"
+	"github.com/97Dmitry/solveo/internal/questionbuilder"
 )
 
 type AudioHistoryStore interface {
@@ -59,7 +60,6 @@ type audioHistoryState struct {
 	chatRevision   uint64
 	utterances     map[string]string
 	started        map[string]string
-	streamRuns     map[string]string
 	deleted        map[string]bool
 	docs           map[string]*audioHistoryDoc
 	streams        map[string]string
@@ -82,7 +82,6 @@ func (c *Controller) initAudioHistory() {
 	h.utteranceChats = map[string]string{}
 	h.streamChats = map[string]string{}
 	h.started = map[string]string{}
-	h.streamRuns = map[string]string{}
 	h.docs = map[string]*audioHistoryDoc{}
 	h.deleted = map[string]bool{}
 	h.streams = map[string]string{}
@@ -126,11 +125,14 @@ func (c *Controller) initAudioHistory() {
 		c.audio.mu.Unlock()
 	}}
 }
-func (c *Controller) beginAudioHistoryLocked(providerID, label string, dictionary []string) string {
+func (c *Controller) beginAudioHistoryLocked(providerID, label string, dictionary []string) {
 	if c.deps.Audio.History == nil {
-		return ""
+		return
 	}
 	h := &c.audio.history
+	if h.current != "" {
+		c.endAudioHistoryLocked()
+	}
 	c.pruneAudioHistoryLocked()
 	total := 0
 	for _, doc := range h.docs {
@@ -138,17 +140,13 @@ func (c *Controller) beginAudioHistoryLocked(providerID, label string, dictionar
 	}
 	if total+8192 > 64<<20 {
 		h.limit = "История новых сеансов приостановлена: восстановите запись на диск"
-		return ""
-	}
-	if h.current != "" {
-		c.endAudioHistoryLocked()
+		return
 	}
 	id := chat.ID()
 	h.docs[id] = &audioHistoryDoc{runID: h.runID, session: audiohistory.Session{ChatID: h.chatID, ID: id, ProviderID: providerID, ProviderLabel: label, StartedAt: c.deps.Now().UTC(), Dictionary: slices.Clone(dictionary), Sources: []audiohistory.Source{}, Segments: []audiohistory.Segment{}, Errors: []audiohistory.Failure{}, Submissions: []audiohistory.Submission{}}, revision: 1, seen: map[string]bool{}, bytes: 8192}
 	h.current = id
 	h.limit = ""
 	h.persist.mark()
-	return id
 }
 func (c *Controller) endAudioHistoryLocked() {
 	h := &c.audio.history
@@ -178,9 +176,6 @@ func (c *Controller) historyBudgetLocked(doc *audioHistoryDoc, value any) bool {
 	return true
 }
 func (c *Controller) recordAudioFinalLocked(stream string, segment TranscriptSegment) {
-	if c.logContent.Load() {
-		c.logger.Info("transcript final", "track", segment.Track, "utterance", segment.ID, c.content("text", segment.Text))
-	}
 	h := &c.audio.history
 	id := h.utterances[segment.ID]
 	if id == "" {
@@ -195,6 +190,10 @@ func (c *Controller) recordAudioFinalLocked(stream string, segment TranscriptSeg
 		started = c.deps.Now().UTC()
 	}
 	row := audiohistory.Segment{ID: segment.ID, StreamID: stream, Track: segment.Track, Text: segment.Text, StartedAt: started, FinalAt: c.deps.Now().UTC()}
+	if segment.Gap.Track != "" {
+		row.GapStart, _ = time.Parse(time.RFC3339Nano, segment.Gap.From)
+		row.GapEnd, _ = time.Parse(time.RFC3339Nano, segment.Gap.To)
+	}
 	if len(doc.session.Segments) >= audiohistory.MaxSegments {
 		message := "Достигнут лимит 10000 реплик в сеансе; новые реплики остаются только на экране"
 		h.limit = message
@@ -219,9 +218,16 @@ func (c *Controller) recordAudioFinalLocked(stream string, segment TranscriptSeg
 	h.persist.mark()
 }
 func (c *Controller) recordAudioErrorLocked(stream, message string) {
-	c.logger.Warn("speech error", "track", c.audio.tracks[stream], "error", message)
+	c.recordUtteranceErrorLocked(stream, "", message)
+}
+
+func (c *Controller) recordUtteranceErrorLocked(stream, utterance, message string) {
+	c.logger.Warn("speech error", "track", c.audio.trackName(stream), "error", message)
 	h := &c.audio.history
-	id := h.streams[stream]
+	id := h.utterances[utterance]
+	if id == "" {
+		id = h.streams[stream]
+	}
 	if id == "" {
 		id = h.current
 		if id == "" && len(c.audio.sources) > 0 {
@@ -232,7 +238,7 @@ func (c *Controller) recordAudioErrorLocked(stream, message string) {
 	if doc == nil || len(doc.session.Errors) >= 500 {
 		return
 	}
-	event := audiohistory.Failure{At: c.deps.Now().UTC(), Track: c.audio.tracks[stream], Message: uiText(message)}
+	event := audiohistory.Failure{At: c.deps.Now().UTC(), Track: c.audio.trackName(stream), Message: uiText(message)}
 	if !c.historyBudgetLocked(doc, event) {
 		return
 	}
@@ -257,7 +263,11 @@ func (c *Controller) loadAudioHistory(id string) (AudioHistoryView, error) {
 	}
 	out = AudioHistoryView{ChatID: s.ChatID, ID: s.ID, ProviderID: s.ProviderID, ProviderLabel: s.ProviderLabel, StartedAt: historyTime(s.StartedAt), EndedAt: historyTime(s.EndedAt), Dictionary: append([]string{}, s.Dictionary...), Sources: append([]audiohistory.Source{}, s.Sources...), Segments: []TranscriptSegment{}, Errors: []AudioHistoryFailure{}, Submissions: []AudioHistorySubmission{}}
 	for _, r := range s.Segments {
-		out.Segments = append(out.Segments, TranscriptSegment{ID: r.ID, Track: r.Track, StartedAt: historyTime(r.StartedAt), Text: r.Text, Final: true, ProviderLabel: s.ProviderLabel})
+		segment := TranscriptSegment{ID: r.ID, Track: r.Track, StartedAt: historyTime(r.StartedAt), Text: r.Text, Final: true, ProviderLabel: s.ProviderLabel}
+		if !r.GapStart.IsZero() {
+			segment.Gap = questionbuilder.Gap{Track: r.Track, From: historyTime(r.GapStart), To: historyTime(r.GapEnd)}
+		}
+		out.Segments = append(out.Segments, segment)
 	}
 	for _, e := range s.Errors {
 		out.Errors = append(out.Errors, AudioHistoryFailure{At: historyTime(e.At), Track: e.Track, Message: e.Message})

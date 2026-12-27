@@ -66,6 +66,15 @@ func (c *Controller) content(key, text string) slog.Attr {
 	return slog.String(key, truncateRunes(text, maxContentRunes))
 }
 
+// Enabling logging must not expose a request started with logging disabled.
+// The live content gate still applies if consent was withdrawn in the meantime.
+func (c *Controller) requestContent(enabledAtStart bool, key, text string) slog.Attr {
+	if !enabledAtStart {
+		return slog.Attr{}
+	}
+	return c.content(key, text)
+}
+
 func truncateRunes(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {
 		return s
@@ -99,7 +108,7 @@ func (c *Controller) logTimingLines(text string) {
 }
 
 // logTurn records the outcome of the user turn owned by the operation.
-func (c *Controller) logTurn(opID, messageID string, started time.Time, doc chat.Chat, pending error) {
+func (c *Controller) logTurn(op operation, doc chat.Chat, pending error) {
 	if len(doc.Messages) == 0 {
 		return
 	}
@@ -107,7 +116,7 @@ func (c *Controller) logTurn(opID, messageID string, started time.Time, doc chat
 	var answer string
 	for i := len(doc.Messages) - 1; i >= 0; i-- {
 		m := doc.Messages[i]
-		if m.Role == chat.RoleUser && (messageID == "" || m.ID == messageID) {
+		if m.Role == chat.RoleUser && (op.messageID == "" || m.ID == op.messageID) {
 			turn = m
 			if i+1 < len(doc.Messages) && doc.Messages[i+1].Role == chat.RoleAssistant {
 				answer = doc.Messages[i+1].Text
@@ -119,9 +128,9 @@ func (c *Controller) logTurn(opID, messageID string, started time.Time, doc chat
 		turn.Status = revision.Attempt.Status
 		turn.Attempts = []chat.Attempt{revision.Attempt}
 	}
-	attrs := []any{"op", opID, "chat", doc.ID, "message", turn.ID, "status", turn.Status}
-	if !started.IsZero() {
-		attrs = append(attrs, "duration", time.Since(started).Round(time.Millisecond).String())
+	attrs := []any{"op", op.ID, "chat", doc.ID, "message", turn.ID, "status", turn.Status}
+	if !op.started.IsZero() {
+		attrs = append(attrs, "duration", time.Since(op.started).Round(time.Millisecond).String())
 	}
 	if n := len(turn.Attempts); n > 0 && turn.Attempts[n-1].Error != "" {
 		attrs = append(attrs, "error", turn.Attempts[n-1].Error)
@@ -131,10 +140,10 @@ func (c *Controller) logTurn(opID, messageID string, started time.Time, doc chat
 		if a.Error != "" {
 			attrs = append(attrs, slog.String(string(a.Kind)+"_error", a.Error))
 		}
-		attrs = append(attrs, c.content(string(a.Kind)+"_text", a.Text))
+		attrs = append(attrs, c.requestContent(op.logContent, string(a.Kind)+"_text", a.Text))
 	}
 	if len(turn.Answers) == 0 {
-		attrs = append(attrs, "answer_chars", utf8.RuneCountInString(answer), c.content("answer", answer))
+		attrs = append(attrs, "answer_chars", utf8.RuneCountInString(answer), c.requestContent(op.logContent, "answer", answer))
 	}
 	if pending != nil {
 		attrs = append(attrs, "save_error", pending.Error())

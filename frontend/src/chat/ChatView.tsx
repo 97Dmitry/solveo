@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { ArrowDown, Check, Copy, SlidersHorizontal, SquarePen } from "lucide-react";
+import { ArrowDown, Check, Copy, Mic, SlidersHorizontal, SquarePen } from "lucide-react";
 import {
   recoveredText,
   streamText,
@@ -22,6 +22,7 @@ export const ChatView = memo(function ChatView({
   snapshot,
   stream,
   onConfigure,
+  onShowAudio,
   onOpenImage,
   onReuseImage,
   canReuseImage = false,
@@ -43,6 +44,7 @@ export const ChatView = memo(function ChatView({
   snapshot: Snapshot;
   stream: StreamSnapshot;
   onConfigure: () => void;
+  onShowAudio?: () => void;
   onOpenImage: (id: string) => void;
   onReuseImage?: (id: string) => void;
   canReuseImage?: boolean;
@@ -53,6 +55,7 @@ export const ChatView = memo(function ChatView({
   const scroll = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
+  const [away, setAway] = useState(false);
   const [unread, setUnread] = useState(false);
   const [copied, setCopied] = useState("");
   const completedBlocks = snapshot.messages.reduce(
@@ -60,12 +63,29 @@ export const ChatView = memo(function ChatView({
       count + (message.answers?.filter((answer) => answer.status !== "requesting").length ?? 0),
     0,
   );
+  const follow = searchFocus === 0 && snapshot.messages.length > 0;
   useEffect(() => {
-    if (nearBottom.current) {
-      scroll.current?.scrollTo({ top: scroll.current.scrollHeight });
-    } else setUnread(true);
-  }, [snapshot.messages.length, snapshot.active_chat_id, completedBlocks, stream.revision]);
+    if (!nearBottom.current) setUnread(true);
+  }, [snapshot.messages.length, completedBlocks, stream.revision]);
+  useEffect(() => {
+    const viewport = scroll.current;
+    if (follow && viewport && nearBottom.current) viewport.scrollTo({ top: viewport.scrollHeight });
+  }, [follow, snapshot.messages.length, completedBlocks, stream.revision]);
+  useEffect(() => {
+    const viewport = scroll.current;
+    if (!follow || !viewport || typeof ResizeObserver === "undefined") return;
+    // The composer can grow without a new message or a window resize.
+    const observer = new ResizeObserver(() => {
+      if (nearBottom.current) viewport.scrollTop = viewport.scrollHeight;
+    });
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [follow]);
   const last = snapshot.messages.at(-1);
+  const context = snapshot.config.context || snapshot.config.position;
+  const hasContext = context || snapshot.config.instructions || snapshot.context_files.length > 0;
+  const quickKey =
+    !snapshot.hotkey_errors["quick-region"] && snapshot.settings.hotkeys["quick-region"];
   return (
     <div className="chat-container">
       {searchFocus > 0 && onSearchClose && (
@@ -81,43 +101,47 @@ export const ChatView = memo(function ChatView({
         ref={scroll}
         onScroll={(e) => {
           const el = e.currentTarget;
-          nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          nearBottom.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight <= Math.min(64, el.clientHeight / 3);
+          setAway(!nearBottom.current);
           if (nearBottom.current) setUnread(false);
         }}
       >
         {snapshot.messages.length === 0 ? (
           <div className="empty-chat">
-            <div className="empty-mark">S</div>
-            <h1>{snapshot.config.context ? "Всё готово к работе" : "С чего начнём?"}</h1>
-            <p>
-              {snapshot.config.context
-                ? "Контекст сохранён. Отправьте вопрос или снимок задания."
-                : "Подготовьте контекст заранее или сразу задайте вопрос."}
-            </p>
-            {snapshot.config.context ? (
+            <h2>{hasContext ? "Контекст сохранён" : "С чего начнём?"}</h2>
+            <p>Задайте вопрос внизу или отправьте снимок экрана.</p>
+            {context && (
               <div className="context-preview">
-                <span>Контекст чата</span>
-                <p>{snapshot.config.context}</p>
+                <p>{context}</p>
               </div>
-            ) : (
-              <Button
-                className="prepare-button"
-                disabled={!snapshot.controls.can_edit_config}
-                onClick={onConfigure}
-              >
-                <SlidersHorizontal size={16} />
-                Подготовить чат
-              </Button>
             )}
-            {snapshot.settings.hotkeys["quick-region"] && (
-              <div className="shortcut-card">
-                {snapshot.settings.hotkeys["quick-region"].split("+").map((key, i) => (
-                  <span key={key} className="shortcut-key">
-                    {i > 0 && <span>+</span>}
-                    <kbd>{key}</kbd>
+            <div className="start-actions">
+              <Button disabled={!snapshot.controls.can_switch} onClick={onConfigure}>
+                <SlidersHorizontal size={18} />
+                <span>
+                  {hasContext ? "Контекст чата" : "Подготовить чат"}
+                  <small>
+                    {snapshot.context_files.length
+                      ? `Файлов: ${snapshot.context_files.length}`
+                      : "Профиль, файлы и инструкции"}
+                  </small>
+                </span>
+              </Button>
+              {onShowAudio && (
+                <Button onClick={onShowAudio}>
+                  <Mic size={18} />
+                  <span>
+                    Открыть окно речи
+                    <small>Реплики, встречи и автоответы</small>
                   </span>
-                ))}
-                <span>снимок и ответ</span>
+                </Button>
+              )}
+            </div>
+            {quickKey && snapshot.controls.can_capture && (
+              <div className="shortcut-card">
+                <kbd>{quickKey}</kbd>
+                <span>Снимок области и ответ</span>
               </div>
             )}
           </div>
@@ -156,15 +180,18 @@ export const ChatView = memo(function ChatView({
           </div>
         )}
       </div>
-      {unread && (
+      {follow && away && (
         <Button
           className="jump-bottom"
+          title={unread ? "К новому ответу" : "В конец разговора"}
+          aria-label={unread ? "К новому ответу" : "В конец разговора"}
           onClick={() => {
-            scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: "smooth" });
+            scroll.current?.scrollTo({ top: scroll.current.scrollHeight });
             setUnread(false);
           }}
         >
-          <ArrowDown size={14} />К новому ответу
+          <ArrowDown size={16} />
+          {unread && "К новому ответу"}
         </Button>
       )}
     </div>
@@ -272,7 +299,10 @@ const MessageRow = memo(function MessageRow({
         )}
         {message.question && (
           <details className="question-provenance">
-            <summary>Исходные реплики вопроса · версия {message.question.version}</summary>
+            <summary>
+              Исходные реплики вопроса · версия {message.question.version}
+              {message.question.gap && " · был пропуск звука"}
+            </summary>
             {message.question.previous_question_id && (
               <Button
                 onClick={() => {
@@ -288,7 +318,8 @@ const MessageRow = memo(function MessageRow({
             )}
             {message.question.sources.map((source) => (
               <p key={source.id}>
-                {source.track === "system" ? "Собеседник" : "Микрофон"}: {source.text}
+                {source.track === "system" ? "Собеседник" : "Микрофон"}
+                {source.gap && " (пропуск звука)"}: {source.text}
               </p>
             ))}
           </details>

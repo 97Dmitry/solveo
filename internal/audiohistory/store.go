@@ -36,6 +36,8 @@ type Segment struct {
 	Text      string    `json:"text"`
 	StartedAt time.Time `json:"started_at"`
 	FinalAt   time.Time `json:"final_at"`
+	GapStart  time.Time `json:"gap_start,omitzero"`
+	GapEnd    time.Time `json:"gap_end,omitzero"`
 }
 type Source struct {
 	StreamID string `json:"stream_id"`
@@ -263,6 +265,8 @@ func normalize(s *Session) {
 	for i := range s.Segments {
 		s.Segments[i].StartedAt = s.Segments[i].StartedAt.UTC()
 		s.Segments[i].FinalAt = s.Segments[i].FinalAt.UTC()
+		s.Segments[i].GapStart = s.Segments[i].GapStart.UTC()
+		s.Segments[i].GapEnd = s.Segments[i].GapEnd.UTC()
 	}
 	for i := range s.Errors {
 		s.Errors[i].At = s.Errors[i].At.UTC()
@@ -336,6 +340,9 @@ func Validate(s Session) error {
 // StartedAt can precede the session by a fractional second because UI timestamps
 // use RFC3339 seconds; FinalAt is the application observation of the final event.
 func ValidateSegment(segment Segment) error {
+	if segment.GapStart.IsZero() != segment.GapEnd.IsZero() || segment.GapEnd.Before(segment.GapStart) {
+		return failure("некорректный интервал пропуска звука")
+	}
 	if !validText(segment.ID, 256, true) || !validText(segment.StreamID, 256, true) || !validTrack(segment.Track) || !validText(segment.Text, 256<<10, true) || utf8.RuneCountInString(segment.Text) > 65536 || segment.StartedAt.IsZero() || segment.FinalAt.Before(segment.StartedAt) {
 		return failure("некорректная окончательная реплика")
 	}

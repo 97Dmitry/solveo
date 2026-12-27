@@ -66,7 +66,7 @@ func (c *Controller) scheduleAutomaticQuestionLocked() {
 
 func (c *Controller) automaticQuestionLocked() (questionbuilder.View, bool) {
 	v := c.questionLocked().View()
-	if !c.question.automatic || !v.Enabled || v.Manual || v.Editing || v.Origin != questionbuilder.OriginAutomatic || v.Error != "" {
+	if !c.question.automatic || !v.Enabled || v.Manual || v.Editing || v.Origin != questionbuilder.OriginAutomatic || v.Error != "" || v.Gap.Track != "" || c.pendingSystemGaps.Load() != 0 {
 		return v, false
 	}
 	if pinned := c.question.autoRefinement; pinned != nil {

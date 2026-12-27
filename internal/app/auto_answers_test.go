@@ -154,6 +154,17 @@ func TestStartAutoAnswersRequiresSystemAndRetriesWithoutInterruptingMic(t *testi
 	if !retired || micRetired {
 		t.Fatal("retry did not retire just the failed system stream", retired, micRetired)
 	}
+	c.applyAudioUpdate(stt.Update{StreamID: system, UtteranceID: system + ":late", Kind: stt.KindFinal, Revision: 1, Text: "Как устроен старый проект?"})
+	if v := c.autoAnswers.QuestionSnapshot(); v.Unincluded {
+		t.Fatal("buffered speech from the failed source reached the restarted auto session", v)
+	}
+	c.audio.mu.Lock()
+	current := c.audio.sources[0].stream
+	c.audio.mu.Unlock()
+	c.applyAudioUpdate(stt.Update{StreamID: current, UtteranceID: current + ":live", Kind: stt.KindFinal, Revision: 1, Text: "Как устроен новый проект?"})
+	if v := c.autoAnswers.QuestionSnapshot(); !v.Unincluded {
+		t.Fatal("the replacement source did not reach automatic answers", v)
+	}
 }
 
 func TestPauseWhileAutomaticAnswersStartDoesNotArmCapture(t *testing.T) {

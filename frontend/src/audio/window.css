@@ -1,4 +1,5 @@
 .audio-window {
+  container: speech / size;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -12,8 +13,8 @@
 .audio-window-header {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px 8px 16px;
+  gap: 7px;
+  padding: 9px 12px 7px 16px;
   flex-shrink: 0;
 }
 .audio-window-top {
@@ -25,8 +26,8 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -35,13 +36,18 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  max-width: 128px;
+  max-width: 136px;
+  gap: 2px;
 }
 .audio-answers-state {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.2;
   text-align: center;
+}
+.session-bar .button.stop-capture {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 .session-bar {
   display: flex;
@@ -79,8 +85,12 @@
 }
 .session-indicator.listening .session-dot,
 .tab-dot.listening {
-  background: var(--danger);
+  background: var(--accent);
   animation: audio-pulse 1.6s ease-in-out infinite;
+}
+.session-indicator.recording .session-dot,
+.tab-dot.recording {
+  background: var(--danger);
 }
 .tab-dot.attention {
   background: var(--accent);
@@ -106,15 +116,34 @@
 }
 .session-state .audio-progress {
   flex-basis: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 .audio-alerts {
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding: 0 16px 8px;
-  max-height: 20vh;
+  max-height: min(18cqh, 128px);
   overflow: auto;
   flex-shrink: 0;
+  border-inline-start: 3px solid var(--danger);
+  font-size: 13px;
+}
+.audio-alerts[data-delay-only="true"] {
+  border-color: var(--accent);
+}
+.audio-delay {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.audio-delay span {
+  white-space: nowrap;
+}
+.audio-alerts:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* Tabs */
@@ -127,21 +156,27 @@
 .audio-tab-list {
   display: flex;
   gap: 2px;
-  padding: 0 12px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--line);
   flex-shrink: 0;
 }
 .audio-tab {
+  flex: 1 0 auto;
+  position: relative;
   display: inline-flex;
+  justify-content: center;
   align-items: center;
-  gap: 6px;
-  padding: 7px 10px 8px;
+  gap: 5px;
+  padding: 8px 5px;
   border: 0;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
   background: transparent;
   color: var(--muted);
   font-size: 13px;
+}
+.audio-tab svg {
+  display: none;
 }
 .audio-tab:hover {
   color: var(--text);
@@ -173,6 +208,12 @@
 }
 
 /* Live tab: the question card on top, the transcript takes the remaining height. */
+.audio-tab-panel.live {
+  container: live / size;
+}
+.question-toggle {
+  display: none;
+}
 .question-card {
   display: flex;
   flex-direction: column;
@@ -190,6 +231,10 @@
   align-items: center;
   justify-content: space-between;
   padding: 6px 12px 6px 16px;
+}
+.question-card.compact .button {
+  padding: 5px 9px;
+  font-size: 13px;
 }
 .question-card.compact .audio-note,
 .question-card p {
@@ -281,31 +326,84 @@
   display: flex;
   flex-direction: column;
 }
+.transcript-viewport {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+}
 .audio-window .transcript {
   flex: 1;
   max-height: none;
   min-height: 0;
   padding: 8px 16px;
+  min-width: 0;
 }
 .audio-window .transcript-empty {
   flex: 1;
-  padding: 16px;
+  padding: 18px;
+  text-align: center;
+  align-content: center;
+  overflow-y: auto;
+  line-height: 1.5;
+}
+.transcript-down {
+  position: absolute;
+  right: 20px;
+  bottom: 8px;
+  color: var(--accent);
+  background: var(--raised);
+  border-color: var(--accent);
+  border-radius: 50%;
+}
+.audio-window .segment.partial {
+  opacity: 1;
+  border-style: dashed;
+}
+.audio-window .segment-review {
+  color: var(--accent);
+  font-size: 12px;
+}
+.audio-window .segment[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, var(--field));
+}
+.audio-window .segment-meta {
+  width: 100%;
+  justify-content: space-between;
+  font-size: 12px;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  overflow-wrap: anywhere;
 }
 .audio-window .segment-text {
+  max-width: 100%;
   font-size: var(--chat-size);
   line-height: 1.5;
 }
 .audio-window .transcript-actions {
   flex-shrink: 0;
+  flex-wrap: nowrap;
   justify-content: flex-end;
-  padding: 8px 12px 8px 16px;
+  padding: 8px 12px;
   border-top: 1px solid var(--line);
   gap: 6px;
+}
+.transcript-commands {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+}
+.transcript-commands > span {
+  margin-inline-end: auto;
 }
 
 /* Settings tab */
 .settings-section {
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: 8px;
   padding: 12px 0;
@@ -335,6 +433,8 @@
   font-size: 12px;
 }
 .settings-fields select {
+  min-width: 0;
+  width: 100%;
   padding: 5px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -364,14 +464,202 @@
 .history-row.mic {
   margin-left: 24px;
 }
-/* Short windows keep room for the transcript under the question. */
-@media (max-height: 480px) {
-  .question-card {
-    max-height: 38%;
-    padding-block: 6px;
+@container speech (max-width: 409px) or (max-height: 467px) {
+  .audio-window-header {
+    gap: 4px;
+    padding: 5px 8px;
   }
+  .audio-alerts {
+    padding: 0 8px 3px;
+    font-size: 12px;
+  }
+  .audio-tab-list {
+    padding: 0 3px;
+  }
+  .audio-tab {
+    padding: 7px 3px;
+    font-size: 12px;
+  }
+  .audio-tab-panel.settings {
+    padding-inline: 10px;
+  }
+  .audio-provider label,
+  .audio-key label {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .audio-key input {
+    width: 100%;
+  }
+  .audio-checks .check {
+    grid-template-columns: auto 1fr;
+    row-gap: 2px;
+  }
+  .audio-checks .check-message {
+    grid-column: 2;
+  }
+  .audio-window .button:not(.icon-button) {
+    padding: 5px 7px;
+    min-height: 28px;
+    font-size: 13px;
+  }
+  .audio-window .transcript-actions {
+    padding: 4px 8px;
+  }
+  .audio-window .transcript,
+  .audio-window .transcript-empty,
+  .question-card {
+    padding: 6px 9px;
+  }
+  .audio-window .segment-text,
   .question-card-text {
     font-size: 15px;
+  }
+}
+@container speech (max-width: 339px) {
+  .stop-suffix {
+    display: none;
+  }
+  .audio-tab:has(svg) {
+    flex: 0 0 34px;
+  }
+  .audio-tab svg {
+    display: block;
+  }
+  .audio-tab svg + span {
+    display: none;
+  }
+  .audio-tab svg ~ .tab-dot {
+    position: absolute;
+    right: 2px;
+    top: 2px;
+  }
+  .audio-tab .tab-dot {
+    width: 6px;
+    height: 6px;
+  }
+  .audio-window-top,
+  .session-bar {
+    gap: 3px;
+  }
+  .audio-window-chat,
+  .session-indicator {
+    font-size: 12px;
+  }
+  .audio-answers-entry {
+    max-width: 42%;
+  }
+  .audio-answers-state {
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .session-state {
+    flex-direction: column;
+    gap: 1px;
+    align-items: stretch;
+  }
+  .session-indicator {
+    line-height: 1.15;
+  }
+  .session-state .audio-progress {
+    flex-basis: auto;
+  }
+  .session-provider {
+    font-size: 11px;
+  }
+  .audio-window .button:not(.icon-button) {
+    font-size: 12px;
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  .insert-phrases span,
+  .transcript-actions .primary svg {
+    display: none;
+  }
+  .audio-window .transcript-actions {
+    gap: 4px;
+    padding-inline: 5px;
+  }
+  .selection-count,
+  .transcript-commands {
+    font-size: 12px;
+    gap: 2px;
+  }
+  .transcript-commands .primary {
+    min-width: 0;
+    white-space: normal;
+  }
+  .audio-window .segment {
+    padding: 4px 6px;
+  }
+  .audio-window .segment-meta {
+    font-size: 11px;
+  }
+  .audio-window .transcript > li:has(.segment.mic),
+  .history-row.mic {
+    margin-left: 12px;
+  }
+}
+@container speech (max-height: 312px) {
+  .audio-window-header {
+    gap: 2px;
+    padding-block: 2px;
+  }
+  .audio-answers-state {
+    display: none;
+  }
+  .audio-answers-entry:is(
+      [data-status="starting_model"],
+      [data-status="starting_capture"],
+      [data-status="listening"],
+      [data-status="analyzing"],
+      [data-status="awaiting_continuation"],
+      [data-status="answering"]
+    )
+    .button {
+    color: var(--accent);
+    background: var(--raised);
+  }
+  .audio-answers-entry[data-status="error"] .button {
+    color: var(--danger);
+  }
+  .audio-window .audio-alerts {
+    max-height: 42px;
+    line-height: 14px;
+    padding-block: 0;
+  }
+  .audio-window .transcript,
+  .audio-window .transcript-actions {
+    padding-block: 2px;
+  }
+  .audio-tab {
+    padding-block: 5px;
+  }
+}
+/* A split view would leave less than one readable line at the smallest size and 150% zoom. */
+@container live (max-height: 293px) {
+  .audio-window .question-toggle {
+    display: flex;
+    justify-content: space-between;
+    padding-inline: 10px;
+    color: var(--accent);
+    background: var(--canvas);
+    border-radius: 0;
+    border-width: 0 0 1px;
+  }
+  .question-toggle:focus-visible {
+    outline-offset: -3px;
+  }
+  .question-toggle[aria-expanded="false"] ~ .question-card,
+  .question-toggle[aria-expanded="true"] ~ .live-transcript {
+    display: none;
+  }
+  .question-card {
+    max-height: none;
+    flex: 1;
   }
 }
 

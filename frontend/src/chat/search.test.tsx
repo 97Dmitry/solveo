@@ -23,6 +23,26 @@ describe("conversation search", () => {
     expect(findRanges(root, "Solveo")).toEqual([]);
     root.remove();
   });
+  it("revisits a sole match but never jumps when the stream adds matches", () => {
+    const root = conversation();
+    const ref = createRef<HTMLElement>();
+    ref.current = root;
+    const paragraph = root.querySelector("p");
+    if (!paragraph) throw new Error("missing fixture paragraph");
+    const scroll = vi.fn();
+    paragraph.scrollIntoView = scroll;
+    const { rerender } = render(<ChatSearch focus={1} root={ref} content="1" onClose={vi.fn()} />);
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "работает" } });
+    expect(scroll).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(scroll).toHaveBeenCalledTimes(2);
+    root.append("Теперь работает ещё и так");
+    rerender(<ChatSearch focus={1} root={ref} content="2" onClose={vi.fn()} />);
+    expect(screen.getByText("1 из 2")).toBeTruthy();
+    expect(scroll).toHaveBeenCalledTimes(2);
+    root.remove();
+  });
   it("counts and navigates matches with Enter, Shift+Enter and closes on Escape", () => {
     const root = conversation();
     const ref = createRef<HTMLElement>();

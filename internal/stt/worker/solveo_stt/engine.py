@@ -7,6 +7,7 @@ server feeds audio as it arrives and runs work() on its single model thread.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from time import monotonic
 from typing import Literal, Protocol
 
 import numpy as np
@@ -16,6 +17,11 @@ WINDOW = 512  # Silero VAD window at 16 kHz
 CHUNK = SAMPLE_RATE  # 1 s of new audio before a streaming step
 PREROLL = 4800  # 300 ms kept before speech onset
 MAX_UTTERANCE = 20 * SAMPLE_RATE  # forced final, then a new utterance continues
+MAX_BUFFERED = 30 * SAMPLE_RATE  # per track, including active speech and in-flight finals
+
+
+class BacklogFull(Exception):
+    """The stream must stop: accepting more speech would exceed its audio budget."""
 
 
 class Model(Protocol):
@@ -58,6 +64,7 @@ class _Utterance:
     end: int = 0
     state: object = None
     stalled: bool = False
+    ready_at: float | None = None
 
     def append(self, samples: np.ndarray) -> None:
         self.audio.append(samples)
@@ -83,12 +90,33 @@ class Track:
         self._utterance: _Utterance | None = None
         self._finals: list[_Utterance] = []
         self._counter = 0
-        self._busy = False
+        self._running_since: float | None = None
+        self.buffered_samples = 0
+
+    def _append(self, u: _Utterance, samples: np.ndarray) -> None:
+        # A partial and its hybrid final share the same audio. Charge it once
+        # and release the budget only when the final actually finishes.
+        if self.buffered_samples + samples.shape[0] > MAX_BUFFERED:
+            raise BacklogFull
+        self.buffered_samples += samples.shape[0]
+        u.append(samples)
+        if u.ready_at is None and not u.stalled and u.pending_length >= CHUNK:
+            u.ready_at = monotonic()
+
+    def lag_seconds(self) -> int:
+        """Age of the oldest runnable or executing inference, excluding VAD silence."""
+        ready = [self._running_since]
+        if self._finals:
+            ready.append(self._finals[0].ready_at)
+        if self._can_step():
+            ready.append(self._utterance.ready_at)
+        now = monotonic()
+        return int(now - min((t for t in ready if t is not None), default=now))
 
     def _start(self, start: int, audio: np.ndarray) -> Update:
         self._counter += 1
         u = _Utterance(id=f"{self.stream_id}:{self._counter}", start=start, audio=[], pending=[])
-        u.append(audio)
+        self._append(u, audio)
         self._utterance = u
         return Update(self.stream_id, u.id, 0, "started", start, start, "")
 
@@ -96,6 +124,8 @@ class Track:
         u = self._utterance
         u.end = end
         u.pending, u.pending_length = [], 0
+        if u.ready_at is None:
+            u.ready_at = monotonic()
         self._finals.append(u)
         self._utterance = None
 
@@ -113,7 +143,7 @@ class Track:
                 else:
                     self._ring = np.concatenate([self._ring, w])[-PREROLL:]
             else:
-                self._utterance.append(w)
+                self._append(self._utterance, w)
                 if event == "end":
                     self._end(self._position + WINDOW)
                 elif self._utterance.length >= MAX_UTTERANCE:
@@ -122,6 +152,8 @@ class Track:
                     updates.append(self._start(end, np.zeros(0, dtype=np.float32)))
             self._position += WINDOW
         self._rest = data[whole:].copy()
+        if self._utterance is not None and self.buffered_samples + self._rest.shape[0] > MAX_BUFFERED:
+            raise BacklogFull  # reserve the sub-window tail that flush will append
         return updates
 
     def flush(self) -> None:
@@ -129,7 +161,7 @@ class Track:
         if self._utterance is None:
             return
         if self._rest.shape[0]:
-            self._utterance.append(self._rest)
+            self._append(self._utterance, self._rest)
             self._position += self._rest.shape[0]
             self._rest = np.zeros(0, dtype=np.float32)
         self._end(self._position)
@@ -141,28 +173,29 @@ class Track:
 
     @property
     def busy(self) -> bool:
-        return self._busy
+        return self._running_since is not None
 
     def has_final(self) -> bool:
-        return not self._busy and bool(self._finals)
+        return not self.busy and bool(self._finals)
 
     def has_work(self) -> bool:
-        return not self._busy and (bool(self._finals) or self._can_step())
+        return not self.busy and (bool(self._finals) or self._can_step())
 
     def take_job(self) -> "Job | None":
         """Next model call for this track; at most one is outstanding. Finals go first."""
-        if self._busy:
+        if self.busy:
             return None
         if self._finals:
             u = self._finals.pop(0)
             job = Job("final", u, _concat(u.audio))
+            u.audio = []
         elif self._can_step():
             u = self._utterance
             job = Job("step", u, _concat(u.pending))
             u.pending, u.pending_length = [], 0
         else:
             return None
-        self._busy = True
+        self._running_since, u.ready_at = u.ready_at, None
         return job
 
     def run_job(self, job: "Job"):
@@ -174,15 +207,18 @@ class Track:
         return self.model.step(job.utterance.state, job.pcm)
 
     def finish_job(self, job: "Job", result) -> list[Update]:
-        self._busy = False
+        self._running_since = None
         text, truncated = result
         u = job.utterance
         if job.kind == "final":
+            self.buffered_samples -= u.length
             u.revision += 1
             return [Update(self.stream_id, u.id, u.revision, "final", u.start, u.end, text)]
         if truncated:
             # The decode ran into the token cap: later steps would repeat it. The final still comes offline.
             u.stalled = True
+            if u.end == 0:
+                u.ready_at = None
             return []
         u.revision += 1
         return [Update(self.stream_id, u.id, u.revision, "partial", u.start, u.start + u.length, text)]

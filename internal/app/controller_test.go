@@ -18,11 +18,12 @@ import (
 )
 
 type fakeProvider struct {
-	mu      sync.Mutex
-	calls   int
-	started chan llm.Request
-	finish  chan error
-	store   *history.Store
+	mu       sync.Mutex
+	calls    int
+	started  chan llm.Request
+	finish   chan error
+	store    *history.Store
+	checkErr error
 }
 
 func (f *fakeProvider) Describe() llm.Descriptor {
@@ -41,7 +42,7 @@ func (f *fakeProvider) Generate(ctx context.Context, r llm.Request, emit func(ll
 	}
 }
 func (f *fakeProvider) Check(context.Context, chat.Config, func(llm.Event)) (llm.CheckResult, error) {
-	return llm.CheckResult{Text: "ok"}, nil
+	return llm.CheckResult{Text: "ok"}, f.checkErr
 }
 func setup(t *testing.T) (*Controller, *fakeProvider, *history.Store) {
 	t.Helper()
@@ -79,6 +80,40 @@ func waitIdle(t *testing.T, c *Controller) {
 	}
 	t.Fatal("operation not finished")
 }
+
+func TestCheckConnectionResultBelongsToSettings(t *testing.T) {
+	c, f, _ := setup(t)
+	c.ReportError(errors.New("old error"))
+	if _, err := c.CheckConnection(); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, c)
+	s := c.Snapshot()
+	if s.Operation.Kind != kindCheck || s.Operation.Message != "Соединение работает" || s.Error != "" || !s.Controls.CanSubmit {
+		t.Fatalf("unexpected check result: %+v, error %q", s.Operation, s.Error)
+	}
+	f.checkErr = errors.New("Нет сети")
+	if _, err := c.CheckConnection(); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, c)
+	c.ReportError(errors.New("unrelated"))
+	if op := c.Snapshot().Operation; op.Error != "Нет сети" || op.Message != "" {
+		t.Fatalf("lost the original error: %+v", op)
+	}
+	f.checkErr = context.Canceled
+	if _, err := c.CheckConnection(); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, c)
+	if s := c.Snapshot(); s.Operation.Error != "" || s.Error != "" || s.Operation.Message != "Проверка отменена" {
+		t.Fatalf("unexpected cancelled check result: %+v", s.Operation)
+	}
+	if len(s.Messages) != 0 || f.calls != 0 {
+		t.Fatal("check wrote to the chat")
+	}
+}
+
 func TestConfigSaveNeverCallsProvider(t *testing.T) {
 	c, f, s := setup(t)
 	snap := c.Snapshot()

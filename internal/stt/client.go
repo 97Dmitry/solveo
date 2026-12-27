@@ -131,13 +131,19 @@ func (s *Session) read(ctx context.Context) {
 		switch m.Type {
 		case "update":
 			s.events <- m.update()
+		case "backlog":
+			if m.StreamID != "" && m.LagSeconds >= 0 {
+				s.events <- Backlog{StreamID: m.StreamID, LagSeconds: m.LagSeconds}
+			}
 		case "opened":
 			s.answer("open:"+m.StreamID, nil)
 		case "flushed":
 			s.answer("flush:"+m.RequestID, nil)
 		case "error":
-			if !s.answer("open:"+m.StreamID, errors.New(m.Message)) {
-				s.events <- StreamError{StreamID: m.StreamID, Message: m.Message}
+			if m.RequestID != "" {
+				s.answer("flush:"+m.RequestID, errors.New(m.Message))
+			} else if !s.answer("open:"+m.StreamID, errors.New(m.Message)) {
+				s.events <- StreamError{StreamID: m.StreamID, Message: m.Message, AudioLost: m.AudioLost}
 			}
 		}
 	}
@@ -208,7 +214,13 @@ func (s *Session) Flush(ctx context.Context, streamID string) error {
 func (s *Session) CloseStream(streamID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), answerTimeout)
 	defer cancel()
-	return s.enqueueControl(ctx, map[string]any{"type": "close", "stream_id": streamID})
+	err := s.enqueueControl(ctx, map[string]any{"type": "close", "stream_id": streamID})
+	if err == nil {
+		s.mu.Lock()
+		delete(s.seqs, streamID)
+		s.mu.Unlock()
+	}
+	return err
 }
 
 // Push queues one frame of interleaved float32 samples; a full queue drops it with ErrBackpressure.

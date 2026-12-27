@@ -9,11 +9,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/97Dmitry/solveo/internal/chat"
 	"github.com/97Dmitry/solveo/internal/history"
 	"github.com/97Dmitry/solveo/internal/llm"
+	"github.com/97Dmitry/solveo/internal/questionbuilder"
 	"github.com/97Dmitry/solveo/internal/settings"
+	"github.com/97Dmitry/solveo/internal/stt"
 )
 
 type logBuffer struct {
@@ -81,6 +84,8 @@ func ask(t *testing.T, c *Controller, f *fakeProvider, text string, result error
 	<-f.started
 	f.finish <- result
 	waitIdle(t, c)
+	// Logging follows the transition to idle, outside the controller lock.
+	c.workers.Wait()
 }
 
 func TestSessionLogOmitsContentUntilEnabled(t *testing.T) {
@@ -105,6 +110,81 @@ func TestSessionLogOmitsContentUntilEnabled(t *testing.T) {
 	text = logs.String()
 	if !strings.Contains(text, "include_content=true") || !strings.Contains(text, "question=visible-question-marker") || !strings.Contains(text, "answer=answer") {
 		t.Fatalf("content missing while enabled:\n%s", text)
+	}
+}
+
+func TestLogContentChangeDuringRequest(t *testing.T) {
+	for _, before := range []bool{false, true} {
+		c, f, logs, _ := setupLogged(t, nil)
+		setContentLogging(t, c, before)
+		if _, err := c.Submit(SubmitInput{RequestID: chat.ID(), ChatID: c.Snapshot().ActiveChatID, Text: "sensitive"}); err != nil {
+			t.Fatal(err)
+		}
+		<-f.started
+		setContentLogging(t, c, !before)
+		f.finish <- nil
+		c.workers.Wait()
+		if text := logs.String(); !strings.Contains(text, "answer_chars=6") || strings.Contains(text, "answer=answer") {
+			t.Fatalf("included answer without consent at both submission and completion:\n%s", text)
+		}
+	}
+}
+
+func setContentLogging(t *testing.T, c *Controller, enabled bool) {
+	t.Helper()
+	cfg := c.Snapshot().Settings
+	cfg.Diagnostics.IncludeContent = enabled
+	if _, err := c.UpdateSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLogContentChangeDuringSpeech(t *testing.T) {
+	c, _, logs, _ := setupLogged(t, nil)
+	c.audio.mu.Lock()
+	c.audio.tracks["stream"] = newAudioTrack("system")
+	c.audio.mu.Unlock()
+	speech := func(id, kind string, revision int) {
+		c.applyAudioUpdate(stt.Update{
+			StreamID: "stream", UtteranceID: id, Kind: kind, Revision: revision, Text: "phrase-" + id,
+		})
+	}
+	speech("before", stt.KindStarted, 0)
+	setContentLogging(t, c, true)
+	speech("before", stt.KindPartial, 1)
+	speech("before", stt.KindFinal, 2)
+	speech("enabled", stt.KindPartial, 1)
+	speech("enabled", stt.KindFinal, 2)
+	speech("withdrawn", stt.KindPartial, 1)
+	setContentLogging(t, c, false)
+	speech("withdrawn", stt.KindFinal, 2)
+	speech("late", stt.KindPartial, 1)
+	c.endSpeechStream("stream")
+	setContentLogging(t, c, true)
+	speech("late", stt.KindFinal, 2)
+	text := logs.String()
+	if !strings.Contains(text, "phrase-enabled") || strings.Contains(text, "phrase-before") ||
+		strings.Contains(text, "phrase-withdrawn") || strings.Contains(text, "phrase-late") {
+		t.Fatalf("wrong consent for transcript:\n%s", text)
+	}
+}
+
+func TestLogContentChangeDuringAnalysis(t *testing.T) {
+	c, f, logs, _ := setupLogged(t, nil)
+	q := &questionFake{fakeProvider: f, inputs: make(chan questionbuilder.Input, 1), results: make(chan questionbuilder.Result, 1)}
+	c.mu.Lock()
+	c.deps.Provider = q
+	b := c.questionLocked()
+	b.Enable(true)
+	b.Observe(questionbuilder.Segment{ID: "source", Track: "system", Text: "private", Final: true, At: time.Now().UTC().Format(time.RFC3339Nano)})
+	c.mu.Unlock()
+	c.analyzeQuestion()
+	awaitAutoAnalysis(t, q)
+	setContentLogging(t, c, true)
+	q.results <- questionbuilder.Result{HasQuestion: true, Ready: true, Text: "sensitive-derived-text", SourceIDs: []string{"source"}}
+	c.workers.Wait()
+	if text := logs.String(); !strings.Contains(text, "question analysis finished") || strings.Contains(text, "sensitive-derived-text") {
+		t.Fatalf("analysis logged without consent at dispatch:\n%s", text)
 	}
 }
 

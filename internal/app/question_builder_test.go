@@ -124,7 +124,7 @@ func TestQuestionAnalysisDoesNotOccupyMainSlotAndIgnoresLateNavigation(t *testin
 		t.Fatal(err)
 	}
 	c.audio.mu.Lock()
-	c.audio.tracks["stream"] = "system"
+	c.audio.tracks["stream"] = newAudioTrack("system")
 	c.audio.mu.Unlock()
 	c.applyAudioUpdate(stt.Update{Kind: stt.KindFinal, StreamID: "stream", UtteranceID: "speech", Revision: 1, Text: "question"})
 	c.mu.Lock()
@@ -315,7 +315,7 @@ func TestQuestionAnalysisSessionIsPreparedWhileBuilderIsEnabled(t *testing.T) {
 	default:
 	}
 	c.audio.mu.Lock()
-	c.audio.tracks["stream"] = "system"
+	c.audio.tracks["stream"] = newAudioTrack("system")
 	c.audio.mu.Unlock()
 	c.applyAudioUpdate(stt.Update{Kind: stt.KindFinal, StreamID: "stream", UtteranceID: "speech", Revision: 1, Text: "question"})
 	c.mu.Lock()

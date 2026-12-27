@@ -50,6 +50,7 @@ const (
 )
 
 type Archive interface {
+	RecoveryError() error
 	Save(history.SaveInput) (chat.Chat, error)
 	Load(string) (chat.Chat, error)
 	List() ([]history.Summary, error)
@@ -182,6 +183,7 @@ type Operation struct {
 	Kind    string `json:"kind"`
 	Phase   string `json:"phase"`
 	Message string `json:"message"`
+	Error   string `json:"error,omitempty"`
 }
 type Controls struct {
 	CanSubmit     bool `json:"can_submit"`
@@ -275,6 +277,7 @@ type operation struct {
 	chatID            string
 	cancel            context.CancelFunc
 	started           time.Time
+	logContent        bool
 }
 
 func (o operation) supersededCancellation(status string) bool {

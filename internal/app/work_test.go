@@ -131,6 +131,22 @@ func TestRestartKeepsNextQuestionDraft(t *testing.T) {
 	noProviderCall(t, rf)
 }
 
+func TestArchiveRecoveryWarningKeepsChatUsable(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "trash"), []byte("occupied"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := history.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := newController(t, store, openWork(t, store))
+	s := c.Snapshot()
+	if s.ActiveChatID == "" || !strings.Contains(s.Error, "снимков") {
+		t.Fatal("expected a non-blocking archive warning", s.Error)
+	}
+}
+
 func TestRestartDoesNotDuplicateSubmittedDraft(t *testing.T) {
 	c, f, _ := setup(t)
 	id := c.Snapshot().ActiveChatID
@@ -180,6 +196,49 @@ func TestDraftAndQueueSurviveRestart(t *testing.T) {
 	again, _ := reopen(t, r)
 	if q := again.Snapshot().Queue; len(q) != 1 || q[0].ID != second {
 		t.Fatalf("%+v", q)
+	}
+}
+
+func TestRestartSubmitsQueueAfterInterruptedArchive(t *testing.T) {
+	c, _, store := setup(t)
+	c.deps.Capturer, c.deps.NativeHost = fakeCapture{}, &fakeHost{}
+	ids := []string{captureQueued(t, c), captureQueued(t, c)}
+	id := c.Snapshot().ActiveChatID
+	persisted(t, c)
+	crash(c)
+	dir := filepath.Join(store.Dir, "images", id)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ids[0]+".png"), pngBytes(t), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := history.Open(store.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, provider := newController(t, store, openWork(t, store))
+	noProviderCall(t, provider)
+	if _, err := r.Submit(SubmitInput{ChatID: id, RequestID: chat.ID(), AttachmentIDs: ids}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case req := <-provider.started:
+		if len(req.Images) != 2 || req.Images[0].ID != ids[0] || req.Images[1].ID != ids[1] {
+			t.Fatal("provider received the wrong images", req.Images)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("could not submit recovered queue:", r.Snapshot().Error)
+	}
+	for _, img := range ids {
+		if !hasQueuedFile(t, r.deps.Work, img) {
+			t.Fatal("lost queued source before saving the answer")
+		}
+	}
+	provider.finish <- nil
+	waitIdle(t, r)
+	if s := r.Snapshot(); len(s.Queue) != 0 || s.Error != "" || len(s.Images) != 2 {
+		t.Fatal("failed to archive the answer", s.Error)
 	}
 }
 

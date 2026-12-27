@@ -36,16 +36,19 @@ export function createReporter(sink: ReportSink, now: () => number = Date.now) {
     }
     if (count >= burst) return;
     count++;
-    const { message, stack } = describe(value);
-    const report = {
-      kind,
-      message: clip(message, maxMessage),
-      stack: [clip(stack, maxStack), clip(extraStack, maxComponentStack)]
-        .filter(Boolean)
-        .join("\n"),
-    };
-    // A failed report must not cause another report.
-    sink(report).catch(() => undefined);
+    try {
+      const { message, stack } = describe(value);
+      const report = {
+        kind,
+        message: clip(message, maxMessage),
+        stack: [clip(stack, maxStack), clip(extraStack, maxComponentStack)]
+          .filter(Boolean)
+          .join("\n"),
+      };
+      sink(report).catch(() => undefined);
+    } catch {
+      // The bridge itself can be missing at startup. Never report a failed report.
+    }
   };
 }
 export type Reporter = ReturnType<typeof createReporter>;

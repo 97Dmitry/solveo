@@ -1,10 +1,30 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { ChatSettings } from "./ChatSettings";
 import { snapshotFixture } from "../bridge/test-fixture";
 afterEach(cleanup);
+it("explains a read-only chat and also guards direct form submission", async () => {
+  const snapshot = snapshotFixture();
+  snapshot.provider_id = "legacy";
+  snapshot.controls.can_edit_config = false;
+  const save = vi.fn(async () => true);
+  render(
+    <ChatSettings
+      snapshot={snapshot}
+      onSave={save}
+      onClose={vi.fn()}
+      loadModels={async () => []}
+    />,
+  );
+  expect(await screen.findByText(/Чат доступен только для чтения/)).toBeTruthy();
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: "Сохранить преднастройку" });
+  expect(button.disabled).toBe(true);
+  if (!button.form) throw new Error("Expected a chat settings form");
+  fireEvent.submit(button.form);
+  expect(save).not.toHaveBeenCalled();
+});
 it("saves defense materials with the dialogue type and hides technical fields", async () => {
   const save = vi.fn(async () => true);
   const snapshot = snapshotFixture();

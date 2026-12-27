@@ -99,6 +99,8 @@ export function HotkeySettings({
   }, [paused, suspend]);
   const problems = conflicts(draft);
   const dirty = !same(draft, hotkeys);
+  const shortcut = (action: HotkeyAction) =>
+    recording === action ? "Нажмите сочетание…" : draft[action] || "Отключено";
   return (
     <div className="hotkey-settings">
       <p className="form-intro">
@@ -111,7 +113,7 @@ export function HotkeySettings({
           <button
             type="button"
             className={`hotkey-field ${recording === action ? "recording" : ""}`}
-            aria-label={`Сочетание: ${labels[action]}`}
+            aria-label={`Сочетание: ${labels[action]}, ${shortcut(action)}`}
             disabled={disabled}
             onClick={() => {
               setHint("");
@@ -120,6 +122,7 @@ export function HotkeySettings({
             onBlur={() => setRecording((r) => (r === action ? null : r))}
             onKeyDown={(e) => {
               if (recording !== action) return;
+              if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) return;
               e.preventDefault();
               e.stopPropagation();
               if (e.key === "Escape") {
@@ -133,7 +136,7 @@ export function HotkeySettings({
               setRecording(null);
             }}
           >
-            {recording === action ? "Нажмите сочетание…" : draft[action] || "Отключено"}
+            {shortcut(action)}
           </button>
           <IconButton
             label={`Отключить: ${labels[action]}`}
@@ -142,7 +145,7 @@ export function HotkeySettings({
           >
             <X size={14} />
           </IconButton>
-          {errors[action] && (
+          {errors[action] && draft[action] === hotkeys[action] && (
             <small className="hotkey-error" role="alert">
               Не работает: {errors[action]}
             </small>
@@ -159,7 +162,7 @@ export function HotkeySettings({
           {p}
         </p>
       ))}
-      <div className="button-row">
+      <div className="button-row hotkey-actions">
         <Button
           className="primary"
           disabled={disabled || !dirty || problems.length > 0}

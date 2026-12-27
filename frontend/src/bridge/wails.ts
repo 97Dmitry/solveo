@@ -15,6 +15,7 @@ import { imageBase64 } from "./attachments";
 import { createReporter } from "../diagnostics/report";
 import {
   audioSchema,
+  gapSchema,
   questionSchema,
   accountSchema,
   configSchema,
@@ -122,6 +123,15 @@ export const actions = {
   },
   openLink: (url: string) => {
     if (/^https?:\/\//i.test(url)) BrowserOpenURL(url);
+  },
+};
+
+// Recovery may be the first UI to mount, before client.run is available.
+export const mainRecovery = {
+  ready: api.Ready,
+  exit: async () => {
+    await client.flushDraft();
+    await api.Exit();
   },
 };
 
@@ -321,6 +331,7 @@ const audioHistoryDocumentSchema = z.object({
         provider_label: z.string().max(1024).optional(),
         track: z.enum(["system", "mic"]),
         started_at: z.iso.datetime(),
+        gap: gapSchema.optional(),
         text: z.string().max(65536),
         final: z.boolean(),
       }),

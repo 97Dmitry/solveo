@@ -21,6 +21,60 @@ func ready(t *testing.T, b *Builder) Input {
 	}
 	return in
 }
+func TestInterruptReleasesOnlyTheAffectedPartialAndPreservesPause(t *testing.T) {
+	b := New("c")
+	b.Enable(true)
+	b.Observe(Segment{ID: "a", Track: "system"})
+	b.Observe(Segment{ID: "b", Track: "system"})
+	b.Interrupt("a")
+	b.Interrupt("a")
+	if !b.View().Unincluded {
+		t.Fatal("unrelated partial lost")
+	}
+	b.Enable(false)
+	b.Interrupt("b")
+	b.Enable(true)
+	b.Observe(seg("b", "system", "late final"))
+	if _, ok := b.Begin(time.Now()); ok || b.View().Unincluded {
+		t.Fatal("excluded evidence returned after a pause")
+	}
+}
+
+func TestGapSurvivesAnalysisUntilTheDisplayedQuestionIsReviewed(t *testing.T) {
+	b := New("c")
+	b.Enable(true)
+	s := seg("s", "system", "Explain channels")
+	b.Observe(s)
+	in, ok := b.Begin(time.Now())
+	if !ok {
+		t.Fatal("no analysis")
+	}
+	gap := Gap{Track: "system", From: s.At, To: s.At}
+	b.MarkGap(gap)
+	if err := b.Apply(in, Result{HasQuestion: true, Ready: true, Text: s.Text, SourceIDs: []string{"s"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	b.Observe(seg("m", "mic", "my reply"))
+	b.Observe(seg("next", "system", "and blocking"))
+	ready(t, b) // Simulate a reanalysis which cites only the original source.
+	if v := b.View(); v.Gap != gap || v.CanSend || !v.CanConfirm {
+		t.Fatal(v)
+	}
+	if err := b.Confirm(); err != nil {
+		t.Fatal(err)
+	}
+	if v := b.View(); v.Gap != gap || !v.CanSend || v.CanConfirm || !v.Manual {
+		t.Fatal(v)
+	}
+	b.Sent("message")
+	b.MarkGap(Gap{Track: "mic", From: s.At, To: s.At})
+	b.Observe(s)
+	ready(t, b)
+	if v := b.View(); v.Gap != (Gap{}) || !v.CanSend {
+		t.Fatal("unrelated question inherited a gap", v)
+	}
+}
+
 func TestFreshnessAndManualVersion(t *testing.T) {
 	b := New("c")
 	b.Enable(true)

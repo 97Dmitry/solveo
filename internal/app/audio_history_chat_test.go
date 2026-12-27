@@ -42,6 +42,73 @@ func TestChatAudioHistoryMergesStopsAndReloadsWithoutStartingSTT(t *testing.T) {
 		t.Fatal("history restarted recognition")
 	}
 }
+func TestPendingSpeechKeepsOwnerWithoutArchive(t *testing.T) {
+	h := setupAudio(t)
+	h.listen(t)
+	stream := h.session.stream("system")
+	h.c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: "previous", Kind: stt.KindPartial, Revision: 1, Text: "earlier"})
+	if _, err := h.c.NewChat(); err != nil {
+		t.Fatal(err)
+	}
+	h.c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: "previous", Kind: stt.KindFinal, Revision: 2, Text: "earlier final"})
+	h.c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: "next", Kind: stt.KindFinal, Revision: 1, Text: "current"})
+	if got := segments(h.c.AudioSnapshot()); got != "system=current" {
+		t.Fatalf("previous chat speech reached new transcript: %s", got)
+	}
+}
+
+func TestRetiredStreamKeepsOriginalChatWhileMicContinues(t *testing.T) {
+	for _, withHistory := range []bool{false, true} {
+		t.Run(map[bool]string{true: "archived", false: "live-only"}[withHistory], func(t *testing.T) {
+			var archive AudioHistoryStore
+			if withHistory {
+				archive = audiohistory.New(t.TempDir())
+			}
+			h := setupAudioHistory(t, archive)
+			h.listen(t)
+			old := h.c.Snapshot().ActiveChatID
+			system, mic := h.session.stream("system"), h.session.stream("mic")
+			send := func(stream, id, kind, text string) {
+				revision := 1
+				if kind == stt.KindFinal {
+					revision++
+				}
+				h.c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: stream + id, Kind: kind, Revision: revision, Text: text})
+			}
+			send(system, ":1", stt.KindPartial, "old")
+			h.c.audioStreamFailed(stt.StreamError{StreamID: system, Message: "disconnected"})
+			current, err := h.c.NewChat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			send(system, ":1", stt.KindFinal, "old final")
+			send(system, ":2", stt.KindFinal, "old buffered")
+			send(mic, ":1", stt.KindFinal, "current")
+			if got := segments(h.c.AudioSnapshot()); got != "mic=current" {
+				t.Errorf("speech from a retired stream reached the new chat: %s", got)
+			}
+			if withHistory {
+				before, err := h.c.LoadChatAudioHistory(old)
+				if err != nil || len(before.Segments) != 2 {
+					t.Errorf("late speech missing from original archive: %+v, %v", before.Segments, err)
+				}
+				after, err := h.c.LoadChatAudioHistory(current.ActiveChatID)
+				if err != nil || len(after.Segments) != 1 || after.Segments[0].Text != "current" ||
+					len(after.Sources) != 1 || after.Sources[0].StreamID != mic {
+					t.Errorf("wrong archive after navigation: %+v, %v", after, err)
+				}
+				if err := h.c.startListening(context.Background(), true); err != nil {
+					t.Fatal(err)
+				}
+				before, err = h.c.LoadChatAudioHistory(old)
+				if err != nil || len(before.Sources) != 2 || before.Sources[0].StreamID != system {
+					t.Errorf("restarting system capture rewrote the original sources: %+v, %v", before.Sources, err)
+				}
+			}
+		})
+	}
+}
+
 func TestChatAudioHistorySwitchKeepsStartedUtteranceWithOldChat(t *testing.T) {
 	archive := audiohistory.New(t.TempDir())
 	h := setupAudioHistory(t, archive)

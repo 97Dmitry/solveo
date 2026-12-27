@@ -52,20 +52,23 @@ type AudioProviderOption struct {
 }
 
 type AudioSourceView struct {
-	Track  string `json:"track"`
-	Device string `json:"device"`
-	Active bool   `json:"active"`
-	Error  string `json:"error"`
+	Track      string `json:"track"`
+	Device     string `json:"device"`
+	Active     bool   `json:"active"`
+	Error      string `json:"error"`
+	LagSeconds int    `json:"lag_seconds,omitempty"`
 }
 
 // TranscriptSegment is one utterance; its ID is the worker's utterance ID.
 type TranscriptSegment struct {
-	ProviderLabel string `json:"provider_label,omitempty"`
-	ID            string `json:"id"`
-	Track         string `json:"track"`
-	StartedAt     string `json:"started_at"`
-	Text          string `json:"text"`
-	Final         bool   `json:"final"`
+	Gap           questionbuilder.Gap `json:"gap,omitempty,omitzero"`
+	ProviderLabel string              `json:"provider_label,omitempty"`
+	ID            string              `json:"id"`
+	Track         string              `json:"track"`
+	StartedAt     string              `json:"started_at"`
+	Text          string              `json:"text"`
+	Final         bool                `json:"final"`
+	Incomplete    bool                `json:"incomplete,omitempty"`
 	// Sent marks a phrase included in an accepted submission (selection, question card or «new phrases»).
 	Sent bool `json:"sent,omitempty"`
 }
@@ -114,13 +117,15 @@ const (
 )
 
 type audioSource struct {
-	view   AudioSourceView
-	stream string
-	stop   func()
+	view     AudioSourceView
+	stream   string
+	stop     func()
+	retiring <-chan struct{} // failure cleanup completes before the next capture starts
 }
 
 type audioState struct {
 	history   audioHistoryState
+	delivery  sync.Mutex // orders updates and stream ends across the handoff to the question builder
 	mu        sync.Mutex
 	revision  uint64
 	checks    []stt.Check
@@ -129,14 +134,14 @@ type audioState struct {
 	progress  string
 	model     string
 	err       string
-	gap       bool
+	gapWake   chan struct{} // coalesced signal from the capture threads to pumpAudio
 	session   stt.SessionAPI
 	// provider started the current session; Stop always goes to it.
 	provider  stt.Provider
 	listening bool
 	sources   []*audioSource
-	tracks    map[string]string // stream ID → track, kept after stop for late finals
-	opening   map[string]string // source failures before the open batch is published
+	tracks    map[string]*audioTrack // kept after stop for late finals
+	opening   map[string]string      // source failures before the open batch is published
 	segments  []TranscriptSegment
 	revisions map[string]int
 	emitTimer *time.Timer
@@ -151,7 +156,8 @@ type audioState struct {
 
 func (a *audioState) init() {
 	a.model = audioModelStopped
-	a.tracks = map[string]string{}
+	a.gapWake = make(chan struct{}, 1)
+	a.tracks = map[string]*audioTrack{}
 	a.revisions = map[string]int{}
 }
 
@@ -182,6 +188,9 @@ func (c *Controller) audioViewLocked() AudioView {
 	}
 	for _, s := range a.sources {
 		v.Sources = append(v.Sources, s.view)
+		if t := a.tracks[s.stream]; t != nil && s.view.Error == "" && t.hasGap(a.history.chatID) {
+			v.Error = strings.TrimSpace(v.Error + "\n" + gapMessage + " (" + sourceName(t.name) + ")")
+		}
 	}
 	for _, p := range c.deps.Audio.Providers {
 		d := p.Describe()
@@ -529,17 +538,31 @@ func (c *Controller) pumpAudio(session stt.SessionAPI) {
 	go func() {
 		defer c.workers.Done()
 		var lost error
-		for ev := range session.Events() {
+		events := session.Events()
+		for {
+			var ev any
+			select {
+			case <-c.audio.gapWake:
+				c.deliverAudioGaps()
+				continue
+			case event, open := <-events:
+				if !open {
+					c.audioSessionEnded(session, lost)
+					return
+				}
+				ev = event
+			}
 			switch ev := ev.(type) {
 			case stt.Update:
 				c.applyAudioUpdate(ev)
+			case stt.Backlog:
+				c.audioBacklog(ev)
 			case stt.StreamError:
 				c.audioStreamFailed(ev)
 			case error:
 				lost = ev
 			}
 		}
-		c.audioSessionEnded(session, lost)
 	}()
 }
 
@@ -560,9 +583,16 @@ func (c *Controller) audioSessionEnded(session stt.SessionAPI, lost error) {
 	a.session, a.provider, a.model, a.err, a.listening = nil, nil, audioModelFailed, uiText(lost.Error()), false
 	a.disposing = true
 	stops := a.stopSourcesLocked()
+	streams := make([]string, 0, len(a.sources))
+	for _, s := range a.sources {
+		streams = append(streams, s.stream)
+	}
 	c.audioChangedLocked()
 	a.mu.Unlock()
 	c.automaticAudioLost(lost.Error())
+	for _, stream := range streams {
+		c.endSpeechStream(stream)
+	}
 	for _, stop := range stops {
 		stop()
 	}
@@ -584,15 +614,35 @@ func (a *audioState) stopSourcesLocked() []func() {
 			stops = append(stops, s.stop)
 			s.stop = nil
 		}
-		s.view.Active = false
+		s.view.Active, s.view.LagSeconds = false, 0
 	}
 	return stops
 }
 
+func (c *Controller) audioBacklog(e stt.Backlog) {
+	a := &c.audio
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, s := range a.sources {
+		if s.stream == e.StreamID && s.view.Active && s.view.LagSeconds != e.LagSeconds {
+			s.view.LagSeconds = e.LagSeconds
+			c.audioChangedLocked()
+			return
+		}
+	}
+}
+
 func (c *Controller) audioStreamFailed(e stt.StreamError) {
+	if e.AudioLost {
+		c.noteLostBacklog(e.StreamID, true)
+	}
 	if release := c.pinAudioHistoryStream(e.StreamID); release != nil {
 		defer release()
 	}
+	c.failAudioSource(e)
+}
+
+func (c *Controller) failAudioSource(e stt.StreamError) {
 	a := &c.audio
 	a.mu.Lock()
 	if _, opening := a.opening[e.StreamID]; opening {
@@ -601,13 +651,22 @@ func (c *Controller) audioStreamFailed(e stt.StreamError) {
 		return
 	}
 	c.recordAudioErrorLocked(e.StreamID, e.Message)
+	session := a.session
 	var stop func()
+	var retired chan struct{}
 	active, systemFailed := false, false
 	for _, s := range a.sources {
 		if s.stream == e.StreamID {
-			systemFailed = s.view.Active && s.view.Track == "system"
-			stop, s.stop = s.stop, nil
-			s.view.Active, s.view.Error = false, uiText(e.Message)
+			if s.view.Active {
+				systemFailed = s.view.Track == "system"
+				stop, s.stop = s.stop, nil
+				retired = make(chan struct{})
+				s.retiring = retired
+			} else if s.view.Error != "" {
+				// A flush acknowledgement can arrive after the terminal error.
+				continue
+			}
+			s.view.Active, s.view.Error, s.view.LagSeconds = false, uiText(e.Message), 0
 		}
 		active = active || s.view.Active
 	}
@@ -622,9 +681,30 @@ func (c *Controller) audioStreamFailed(e stt.StreamError) {
 	if systemFailed {
 		c.automaticAudioLost(e.Message)
 	}
-	if stop != nil {
-		stop()
+	c.endSpeechStream(e.StreamID)
+	if retired == nil {
+		return // explicit stop owns flush/close, or the source already failed
 	}
+	// A capture failure is reported on the WASAPI thread. Never join it
+	// from its own callback or wait for provider I/O in the event pump.
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		close(retired) // controller cancellation already stops all captures
+		return
+	}
+	c.workers.Add(1)
+	c.mu.Unlock()
+	go func() {
+		defer c.workers.Done()
+		defer close(retired)
+		if stop != nil {
+			stop()
+		}
+		if session != nil {
+			_ = session.CloseStream(e.StreamID)
+		}
+	}()
 }
 
 // StopAudioModel stops the container; listening must be stopped first.
@@ -699,26 +779,18 @@ func (c *Controller) startListening(startCtx context.Context, requireSystem bool
 		return nil
 	}
 	session := a.session
-	var retiredStream string
-	var retiredCapture func()
-	if retrySystem {
-		for _, source := range a.sources {
-			if source.view.Track == "system" {
-				retiredStream, retiredCapture = source.stream, source.stop
-				source.stop = nil
-				break
-			}
+	var retiring []<-chan struct{}
+	for _, source := range a.sources {
+		if source.retiring != nil {
+			retiring = append(retiring, source.retiring)
 		}
 	}
-	a.busy, a.err, a.gap = audioBusyOpening, "", false
+	a.busy, a.err = audioBusyOpening, ""
 	a.opening = map[string]string{}
 	c.audioChangedLocked()
 	a.mu.Unlock()
-	if retiredCapture != nil {
-		retiredCapture()
-	}
-	if retiredStream != "" {
-		_ = session.CloseStream(retiredStream)
+	for _, retired := range retiring {
+		<-retired
 	}
 
 	c.mu.Lock()
@@ -733,11 +805,14 @@ func (c *Controller) startListening(startCtx context.Context, requireSystem bool
 		historyProvider = c.audioProvider()
 	}
 	description := historyProvider.Describe()
-	historyID := a.history.current
+	// A replacement system stream has its own source metadata. Seal the
+	// previous part before recording it; in-flight mic utterances stay pinned.
+	a.history.runID = chat.ID()
+	c.beginAudioHistoryLocked(description.ID, description.Label, phrases)
 	tracks := []audio.Source{audio.System}
-	if !retrySystem {
-		a.history.runID = chat.ID()
-		historyID = c.beginAudioHistoryLocked(description.ID, description.Label, phrases)
+	if retrySystem {
+		a.bindActiveHistorySourcesLocked()
+	} else {
 		tracks = append(tracks, audio.Mic)
 	}
 	a.mu.Unlock()
@@ -748,13 +823,10 @@ func (c *Controller) startListening(startCtx context.Context, requireSystem bool
 		s := &audioSource{view: AudioSourceView{Track: string(src)}, stream: chat.ID()}
 		sources = append(sources, s)
 		a.mu.Lock()
-		a.tracks[s.stream] = string(src)
+		a.tracks[s.stream] = newAudioTrack(string(src))
 		a.opening[s.stream] = ""
-		if historyID != "" {
-			a.history.streams[s.stream] = a.history.current
-			a.history.streamRuns[s.stream] = a.history.runID
-			a.history.streamChats[s.stream] = a.history.chatID
-		}
+		a.history.streams[s.stream] = a.history.current
+		a.history.streamChats[s.stream] = a.history.chatID
 		a.mu.Unlock()
 		err := session.Open(startCtx, s.stream, string(src), phrases)
 		if err == nil {
@@ -766,6 +838,7 @@ func (c *Controller) startListening(startCtx context.Context, requireSystem bool
 			s.view.Device = dev.Name
 		}
 		if err != nil {
+			c.endSpeechStream(s.stream)
 			s.view.Error = uiText(err.Error())
 			firstErr = cmpErr(firstErr, err)
 			if src == audio.System {
@@ -790,6 +863,7 @@ func (c *Controller) startListening(startCtx context.Context, requireSystem bool
 				s.stop()
 			}
 			_ = session.CloseStream(s.stream)
+			c.endSpeechStream(s.stream)
 		}
 		if err := startCtx.Err(); err != nil {
 			return err
@@ -850,6 +924,7 @@ func (c *Controller) startListening(startCtx context.Context, requireSystem bool
 	c.audioChangedLocked()
 	a.mu.Unlock()
 	for _, source := range failed {
+		c.endSpeechStream(source.stream)
 		if source.stop != nil {
 			source.stop()
 		}
@@ -874,46 +949,19 @@ func cmpErr(first, next error) error {
 func (c *Controller) audioSink(session stt.SessionAPI, stream string) func(audio.Frame) {
 	return func(f audio.Frame) {
 		if err := session.Push(stream, f.Rate, f.Channels, f.Samples); errors.Is(err, stt.ErrBackpressure) {
-			c.audio.mu.Lock()
-			if !c.audio.gap {
-				c.logger.Warn("speech backpressure: audio dropped", "track", c.audio.tracks[stream])
-				c.audio.gap, c.audio.err = true, gapMessage
-				c.audioChangedLocked()
+			start := f.At
+			if start.IsZero() {
+				start = c.deps.Now()
 			}
-			c.audio.mu.Unlock()
+			frames := len(f.Samples) / max(1, f.Channels)
+			c.noteAudioGap(stream, start, start.Add(time.Second*time.Duration(frames)/time.Duration(max(1, f.Rate))))
 		}
 	}
 }
 
 func (c *Controller) audioCaptureFailed(stream string) func(error) {
 	return func(err error) {
-		a := &c.audio
-		a.mu.Lock()
-		if _, opening := a.opening[stream]; opening {
-			a.opening[stream] = uiText(err.Error())
-			a.mu.Unlock()
-			return
-		}
-		c.recordAudioErrorLocked(stream, err.Error())
-		active, systemFailed := false, false
-		for _, s := range a.sources {
-			if s.stream == stream {
-				systemFailed = s.view.Active && s.view.Track == "system"
-				s.view.Active, s.view.Error = false, uiText(err.Error())
-			}
-			active = active || s.view.Active
-		}
-		if !active {
-			a.listening = false
-			if a.history.streams[stream] == a.history.current {
-				c.endAudioHistoryLocked()
-			}
-		}
-		c.audioChangedLocked()
-		a.mu.Unlock()
-		if systemFailed {
-			c.automaticAudioLost(err.Error())
-		}
+		c.failAudioSource(stt.StreamError{StreamID: stream, Message: err.Error()})
 	}
 }
 
@@ -927,7 +975,9 @@ func (c *Controller) StopListening() error {
 	session := a.session
 	streams := make([]string, 0, len(a.sources))
 	for _, s := range a.sources {
-		streams = append(streams, s.stream)
+		if s.view.Active {
+			streams = append(streams, s.stream)
+		}
 	}
 	stops := a.stopSourcesLocked()
 	wasListening := a.listening
@@ -959,22 +1009,18 @@ func (c *Controller) StopListening() error {
 			err := session.Flush(flushCtx, stream)
 			cancel()
 			if err != nil && ctx.Err() == nil {
+				// Flush can return before the pump processes the terminal event.
+				c.noteLostBacklog(stream, false)
 				c.audioStreamFailed(stt.StreamError{StreamID: stream, Message: "Не удалось завершить распознавание: " + err.Error()})
 			}
 			_ = session.CloseStream(stream)
+			c.endSpeechStream(stream)
 		}
 	}()
 	return nil
 }
 
 func (c *Controller) applyAudioUpdate(u stt.Update) {
-	var observed *questionbuilder.Segment
-	var ownerChat string
-	defer func() {
-		if observed != nil {
-			c.observeQuestion(ownerChat, *observed)
-		}
-	}()
 	c.syncAudioHistoryChat()
 	c.bindAudioHistoryUtterance(u.StreamID, u.UtteranceID)
 	if u.Kind == stt.KindFinal {
@@ -983,69 +1029,101 @@ func (c *Controller) applyAudioUpdate(u stt.Update) {
 		}
 	}
 	a := &c.audio
+	a.delivery.Lock()
+	defer a.delivery.Unlock()
+	var observed *questionbuilder.Segment
+	var live bool
+	var ownerChat string
+	var notices []gapNotice
+	defer func() {
+		c.deliverGaps(notices)
+		if observed != nil {
+			if live {
+				c.observeQuestion(ownerChat, *observed)
+			} else {
+				c.observeChatQuestion(ownerChat, *observed)
+			}
+		}
+	}()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	track, ok := a.tracks[u.StreamID]
+	source, ok := a.tracks[u.StreamID]
 	if !ok {
 		return
 	}
-	if owner := a.history.utteranceChats[u.UtteranceID]; owner != "" && owner != a.history.chatID {
-		ownerChat = owner
-		at := a.history.started[u.UtteranceID]
-		if at == "" {
-			at = c.deps.Now().UTC().Format(time.RFC3339Nano)
+	track := source.name
+	final := u.Kind == stt.KindFinal
+	incomplete := !final && source.pending == nil
+	text := strings.TrimSpace(u.Text)
+	if incomplete && text == "" {
+		return
+	}
+	i := slices.IndexFunc(a.segments, func(s TranscriptSegment) bool { return s.ID == u.UtteranceID })
+	if i >= 0 && (a.segments[i].Final || u.Kind == stt.KindStarted || u.Revision <= a.revisions[u.UtteranceID]) {
+		return
+	}
+	utterance, pending := source.pending[u.UtteranceID]
+	if !pending {
+		utterance.chatID = a.history.utteranceChats[u.UtteranceID]
+		if utterance.chatID == "" {
+			utterance.chatID = a.history.chatID
 		}
-		observed = &questionbuilder.Segment{ID: u.UtteranceID, Track: track, Text: strings.TrimSpace(u.Text), At: at, Final: u.Kind == stt.KindFinal}
-		if u.Kind == stt.KindFinal {
-			c.recordAudioFinalLocked(u.StreamID, TranscriptSegment{ID: u.UtteranceID, Track: track, StartedAt: a.history.started[u.UtteranceID], Text: strings.TrimSpace(u.Text), Final: true})
-			delete(a.history.started, u.UtteranceID)
+		// A late final may replace an interrupted row, but we no longer
+		// know if logging was allowed when that utterance began.
+		utterance.logContent = source.pending != nil && c.logContent.Load()
+	}
+	ownerChat = utterance.chatID
+	notices = c.takeGapsLocked(u.StreamID, source)
+	gap := source.utteranceGap(ownerChat, u.UtteranceID, final, text != "")
+	at := a.history.started[u.UtteranceID]
+	if at == "" {
+		at = c.deps.Now().UTC().Format(time.RFC3339Nano)
+	}
+	if final {
+		delete(source.pending, u.UtteranceID)
+		delete(a.history.started, u.UtteranceID)
+		if a.history.utterances[u.UtteranceID] == "" {
+			delete(a.history.utteranceChats, u.UtteranceID)
+		}
+		if text != "" && utterance.logContent && c.logContent.Load() {
+			c.logger.Info("transcript final", "track", track, "utterance", u.UtteranceID, c.content("text", text))
+		}
+	} else if !incomplete && !pending {
+		source.pending[u.UtteranceID] = utterance
+	}
+	if !incomplete {
+		live = slices.ContainsFunc(a.sources, func(s *audioSource) bool {
+			return s.stream == u.StreamID && s.view.Active
+		})
+		observed = &questionbuilder.Segment{ID: u.UtteranceID, Track: track, Text: text, At: at, Final: final, Gap: gap}
+	}
+	if ownerChat != a.history.chatID {
+		if final {
+			c.recordAudioFinalLocked(u.StreamID, TranscriptSegment{ID: u.UtteranceID, Track: track, StartedAt: at, Text: text, Final: true, Gap: gap})
 		}
 		return
 	}
 
-	i := slices.IndexFunc(a.segments, func(s TranscriptSegment) bool { return s.ID == u.UtteranceID })
-	if i >= 0 && (a.segments[i].Final || u.Revision <= a.revisions[u.UtteranceID]) && u.Kind != stt.KindStarted {
-		return
-	}
-	ownerChat = a.history.chatID
-	if ownerChat == "" {
-		ownerChat = a.history.utteranceChats[u.UtteranceID]
-	}
-	at, _ := time.Parse(time.RFC3339, a.history.started[u.UtteranceID])
-	if at.IsZero() {
-		at = c.deps.Now().UTC()
-	}
-	observed = &questionbuilder.Segment{ID: u.UtteranceID, Track: track, Text: strings.TrimSpace(u.Text), At: at.UTC().Format(time.RFC3339Nano), Final: u.Kind == stt.KindFinal}
-	if u.Kind == stt.KindFinal && strings.TrimSpace(u.Text) == "" {
+	if final && text == "" {
 		if i >= 0 {
 			a.segments = slices.Delete(a.segments, i, i+1)
 			delete(a.revisions, u.UtteranceID)
-			c.audioChangedLocked()
 		}
+		c.audioChangedLocked()
 		return
 	}
 	if i < 0 {
-		started := a.history.started[u.UtteranceID]
-		if started == "" {
-			started = c.deps.Now().UTC().Format(time.RFC3339)
-		}
-		a.segments = append(a.segments, TranscriptSegment{ID: u.UtteranceID, Track: track, StartedAt: started})
+		a.segments = append(a.segments, TranscriptSegment{ID: u.UtteranceID, Track: track, StartedAt: at})
 		i = len(a.segments) - 1
 	}
+	a.segments[i].Gap = gap
 	if u.Kind != stt.KindStarted {
-		a.segments[i].Text = strings.TrimSpace(u.Text)
-		a.segments[i].Final = u.Kind == stt.KindFinal
+		a.segments[i].Text = text
+		a.segments[i].Final, a.segments[i].Incomplete = final, incomplete
 		a.revisions[u.UtteranceID] = u.Revision
 	}
-	if u.Kind == stt.KindFinal {
+	if final {
 		c.recordAudioFinalLocked(u.StreamID, a.segments[i])
-		delete(a.history.started, u.UtteranceID)
-	}
-	if u.Kind == stt.KindFinal && a.gap {
-		a.gap = false
-		if a.err == gapMessage {
-			a.err = ""
-		}
 	}
 	for len(a.segments) > maxTranscriptSegments {
 		delete(a.revisions, a.segments[0].ID)
@@ -1088,6 +1166,10 @@ func (c *Controller) submitSegments(in SubmitTranscriptInput, consume bool) (str
 			continue
 		}
 		delete(wanted, s.ID)
+		if s.Incomplete || s.Gap.Track != "" {
+			c.audio.mu.Unlock()
+			return "", errIncompleteSpeech
+		}
 		if !s.Final {
 			c.audio.mu.Unlock()
 			return "", errors.New("Фраза ещё распознаётся")
@@ -1162,6 +1244,7 @@ func (c *Controller) shutdownAudio(ctx context.Context) {
 			c.recordAudioErrorLocked(stream, err.Error())
 			c.audio.mu.Unlock()
 		}
+		c.endSpeechStream(stream)
 	}
 	_ = session.Close()
 	if err := provider.Stop(stopCtx); err != nil {

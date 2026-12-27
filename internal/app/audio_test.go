@@ -399,7 +399,7 @@ func TestWorkerLossStopsListening(t *testing.T) {
 	h.listen(t)
 	h.session.events <- errors.New("связь с распознавателем потеряна: EOF")
 	_ = h.session.Close()
-	v := waitAudio(t, h.c, "failed", func(v AudioView) bool { return v.Model == "failed" && !v.Listening })
+	v := waitAudio(t, h.c, "failed", func(v AudioView) bool { return v.Model == "failed" && !v.Listening && v.Busy == "" })
 	if !strings.Contains(v.Error, "связь с распознавателем потеряна") {
 		t.Fatalf("error %q", v.Error)
 	}
@@ -418,9 +418,83 @@ func TestWorkerLossStopsListening(t *testing.T) {
 	waitIdle(t, h.c)
 }
 
+func TestBacklogRecoversOrStopsOnlyTheAffectedSource(t *testing.T) {
+	h := setupAudio(t)
+	h.listen(t)
+	system, mic := h.session.stream("system"), h.session.stream("mic")
+	installReadyQuestion(t, h.c)
+	h.session.events <- stt.Backlog{StreamID: system, LagSeconds: 7}
+	h.session.events <- stt.Backlog{StreamID: mic, LagSeconds: 5}
+	v := waitAudio(t, h.c, "lag", func(v AudioView) bool { return v.Sources[1].LagSeconds == 5 })
+	if v.Sources[0].LagSeconds != 7 || v.Error != "" || !h.c.QuestionSnapshot().CanSend {
+		t.Fatal("temporary lag treated as lost audio", v)
+	}
+	h.session.events <- stt.Backlog{StreamID: mic}
+	h.update("system", stt.KindPartial, 1, 1, "первая")
+	h.update("system", stt.KindPartial, 2, 1, "вторая")
+	h.session.events <- stt.StreamError{StreamID: system, Message: "Лимит 30 с", AudioLost: true}
+	h.session.events <- stt.Backlog{StreamID: system, LagSeconds: 8}
+	h.update("mic", stt.KindFinal, 1, 1, "ответ")
+	v = waitAudio(t, h.c, "other stream", func(v AudioView) bool { return len(v.Segments) == 3 })
+	if !v.Listening || !v.Sources[1].Active || v.Sources[0].Active || v.Sources[0].Error != "Лимит 30 с" ||
+		v.Sources[0].LagSeconds != 0 || v.Sources[1].LagSeconds != 0 {
+		t.Fatal("wrong sources after overflow", v.Sources)
+	}
+	for _, s := range v.Segments[:2] {
+		if !s.Incomplete || s.Final || s.Gap.Track != "system" {
+			t.Fatal("queued partial lost its warning", s)
+		}
+	}
+	if q := h.c.QuestionSnapshot(); q.CanSend || q.Gap.Track != "system" {
+		t.Fatal("affected question did not require review", q)
+	}
+	if err := h.c.StopListening(); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); {
+		h.session.mu.Lock()
+		flushed, closed := slices.Clone(h.session.flushed), slices.Clone(h.session.closedSt)
+		h.session.mu.Unlock()
+		if slices.Contains(closed, mic) && slices.Contains(closed, system) {
+			if len(closed) != 2 {
+				t.Fatal("stream closed twice", closed)
+			}
+			if !slices.Equal(flushed, []string{mic}) {
+				t.Fatal("attempted to flush a failed stream", flushed)
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("failed stream or microphone did not close")
+}
+
+func TestStoppedSourcesRetireEvenWithoutExplicitStop(t *testing.T) {
+	h := setupAudio(t)
+	h.listen(t)
+	system, mic := h.session.stream("system"), h.session.stream("mic")
+	h.c.audioCaptureFailed(mic)(errors.New("устройство отключено"))
+	h.session.events <- stt.StreamError{StreamID: system, Message: "Лимит 30 с", AudioLost: true}
+	waitAudio(t, h.c, "no remaining sources", func(v AudioView) bool { return !v.Listening })
+	for end := time.Now().Add(time.Second); time.Now().Before(end); {
+		h.session.mu.Lock()
+		closed, flushed := slices.Clone(h.session.closedSt), slices.Clone(h.session.flushed)
+		h.session.mu.Unlock()
+		if slices.Contains(closed, system) && slices.Contains(closed, mic) {
+			if len(closed) != 2 || len(flushed) != 0 {
+				t.Fatal("unexpected cleanup", closed, flushed)
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("failed streams stayed open without StopListening")
+}
+
 func TestBackpressureMarksGap(t *testing.T) {
 	h := setupAudio(t)
 	h.listen(t)
+	installReadyQuestion(t, h.c)
 	h.session.mu.Lock()
 	h.session.pushErr = stt.ErrBackpressure
 	h.session.mu.Unlock()
@@ -429,8 +503,78 @@ func TestBackpressureMarksGap(t *testing.T) {
 	h.session.mu.Lock()
 	h.session.pushErr = nil
 	h.session.mu.Unlock()
+	h.update("mic", stt.KindFinal, 1, 1, "другой источник")
+	if v := waitAudio(t, h.c, "mic", func(v AudioView) bool { return len(v.Segments) == 1 }); !strings.Contains(v.Error, "часть звука пропущена") {
+		t.Fatal("microphone final cleared the system warning")
+	}
+	if v := h.c.QuestionSnapshot(); v.CanSend {
+		t.Fatal("damaged question still eligible for dispatch", v)
+	}
 	h.update("system", stt.KindFinal, 1, 1, "дальше")
-	waitAudio(t, h.c, "recovered", func(v AudioView) bool { return v.Error == "" })
+	waitAudio(t, h.c, "system", func(v AudioView) bool { return len(v.Segments) == 2 })
+	if _, err := h.c.SubmitTranscript(SubmitTranscriptInput{ChatID: h.c.Snapshot().ActiveChatID, RequestID: "damaged", SegmentIDs: []string{h.session.stream("system") + ":1"}}); err == nil {
+		t.Fatal("sent a phrase with a gap without review")
+	}
+}
+
+func TestSystemGapStopsAutomaticAnswersWithoutStoppingCapture(t *testing.T) {
+	session, capturer := newFakeSession(), newFakeCapturer()
+	engine := &fakeRuntime{checks: readyChecks(), session: session}
+	c, _, _ := testDedicatedAutoAnswers(t, AudioDeps{Providers: []stt.Provider{engine}, Capturer: capturer})
+	h := &audioHarness{c: c}
+	h.listen(t)
+	armTestAutoAnswers(t, c, c.AutoAnswersSnapshot().SessionID)
+	session.mu.Lock()
+	session.pushErr = stt.ErrBackpressure
+	session.mu.Unlock()
+	capturer.frame(audio.Mic)
+	c.deliverAudioGaps()
+	if !c.AutoAnswersSnapshot().Running {
+		t.Fatal("mic loss stopped automatic system questions")
+	}
+	capturer.frame(audio.System)
+	waitAutoStart(t, c, func(v AutoAnswersView) bool { return !v.Running && strings.Contains(v.Error, "пропуск") })
+	if !c.AudioSnapshot().Listening {
+		t.Fatal("live transcript stopped")
+	}
+}
+
+func TestSystemGapBlocksDispatchBeforeThePumpCanRun(t *testing.T) {
+	session, capturer := newFakeSession(), newFakeCapturer()
+	engine := &fakeRuntime{checks: readyChecks(), session: session}
+	c, _, _ := testDedicatedAutoAnswers(t, AudioDeps{Providers: []stt.Provider{engine}, Capturer: capturer})
+	h := &audioHarness{c: c}
+	h.listen(t)
+	v := installReadyQuestion(t, c)
+	a := c.autoAnswers
+	installReadyQuestion(t, a)
+	a.mu.Lock()
+	a.question.automatic = true
+	a.mu.Unlock()
+	// Simulate the pump delivering an unrelated event when capture detects loss.
+	c.audio.delivery.Lock()
+	from := time.Now()
+	for i := range 3 {
+		c.noteAudioGap(session.stream("system"), from, from.Add(time.Duration(i+1)*time.Millisecond))
+	}
+	c.mu.Lock()
+	_, err := c.acceptQuestionLocked(QuestionCommand{ChatID: v.ChatID, ID: v.ID, Version: v.Version})
+	c.mu.Unlock()
+	a.mu.Lock()
+	_, automatic := a.automaticQuestionLocked()
+	a.mu.Unlock()
+	c.audio.delivery.Unlock()
+	if err == nil || automatic {
+		t.Fatal("sent before the loss reached the question builder", err, automatic)
+	}
+	c.deliverAudioGaps()
+	v = c.QuestionSnapshot()
+	if !v.CanConfirm || v.CanSend || v.Gap.Track != "system" {
+		t.Fatal(v)
+	}
+	if err = c.QuestionCommand(QuestionCommand{Action: "confirm", ChatID: v.ChatID, ID: v.ID, Revision: v.Revision}); err != nil {
+		t.Fatal("review remained blocked after coalesced drops", err)
+	}
 }
 
 func (h *audioHarness) finals(t *testing.T, texts ...string) []string {
@@ -573,6 +717,9 @@ func TestProviderStatusAndLabelsReachTheView(t *testing.T) {
 func TestStopListeningReportsFlushFailureAndClosesStreams(t *testing.T) {
 	h := setupAudio(t)
 	h.listen(t)
+	installReadyQuestion(t, h.c)
+	h.update("system", stt.KindPartial, 1, 1, "дополнение")
+	waitAudio(t, h.c, "pending question", func(v AudioView) bool { return len(v.Segments) == 1 })
 	h.session.mu.Lock()
 	h.session.flushErr = errors.New("Финальный ответ не получен")
 	h.session.mu.Unlock()
@@ -588,6 +735,9 @@ func TestStopListeningReportsFlushFailureAndClosesStreams(t *testing.T) {
 		count := len(h.session.closedSt)
 		h.session.mu.Unlock()
 		if count == 2 {
+			if q := h.c.QuestionSnapshot(); q.CanSend || q.Gap.Track != "system" {
+				t.Fatal("a failed flush released an unverified question", q)
+			}
 			return
 		}
 		time.Sleep(time.Millisecond)

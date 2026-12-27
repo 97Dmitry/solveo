@@ -25,7 +25,20 @@ it("documents every global shortcut with its current binding", async () => {
   }
   expect(screen.getAllByText(hotkeyLabels["send-transcript"])).toHaveLength(1);
   expect(screen.getByText("Не работает: занято")).toBeTruthy();
-  expect(screen.getByText(/Нажмите Ctrl\+Alt\+Space или кнопку «Новые реплики»/)).toBeTruthy();
+  expect(
+    screen.getByText(/Нажмите Ctrl\+Alt\+Space или кнопку «Отправить новые реплики»/),
+  ).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Изменить сочетания" }));
   expect(onEdit).toHaveBeenCalledTimes(1);
+});
+
+it("does not recommend an unavailable shortcut", () => {
+  render(
+    <HelpPanel
+      hotkeys={snapshotFixture().settings.hotkeys}
+      errors={{ "send-transcript": "занято" }}
+      onEditHotkeys={vi.fn()}
+    />,
+  );
+  expect(screen.getByText(/Нажмите кнопку «Отправить новые реплики»/)).toBeTruthy();
 });

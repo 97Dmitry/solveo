@@ -111,7 +111,13 @@ const answerSchema = z.object({
   reasoning: z.string(),
   elapsed_ms: revision,
 } satisfies Shape<chat.Answer>);
+export const gapSchema = z.object({
+  track: z.enum(["system", "mic"]),
+  from: z.iso.datetime(),
+  to: z.iso.datetime(),
+} satisfies Shape<questionbuilder.Gap>);
 export const questionSourceSchema = z.object({
+  gap: gapSchema.optional(),
   id: z.string().max(256),
   track: z.enum(["system", "mic"]),
   text: z.string().max(64000),
@@ -120,6 +126,7 @@ export const questionSourceSchema = z.object({
   seq: revision,
 } satisfies Shape<questionbuilder.Segment>);
 export const questionCardSchema = z.object({
+  gap: gapSchema.optional(),
   origin: z.enum(["automatic", "manual"]).optional(),
   refinement: z.boolean().optional(),
   id: z.string().max(256),
@@ -278,6 +285,7 @@ const operationSchema = z.object({
   kind: z.string(),
   phase: z.enum(["idle", "selecting", "capturing", "saving", "requesting", "save-pending"]),
   message: z.string(),
+  error: z.string().optional(),
 } satisfies Shape<app.Operation>);
 const draftSchema = z.object({
   text: z.string(),
@@ -388,14 +396,17 @@ const audioSourceSchema = z.object({
   device: z.string().max(1024),
   active: z.boolean(),
   error: z.string().max(8192),
+  lag_seconds: z.number().int().nonnegative().optional(),
 } satisfies Shape<app.AudioSourceView>);
 const transcriptSegmentSchema = z.object({
+  gap: gapSchema.optional(),
   provider_label: z.string().max(1024).optional(),
   id: z.string().min(1).max(256),
   track: audioTrack,
   started_at: z.iso.datetime(),
   text: z.string().max(65536),
   final: z.boolean(),
+  incomplete: z.boolean().optional(),
   sent: z.boolean().optional(),
 } satisfies Shape<app.TranscriptSegment>);
 export const audioSchema = z.object({

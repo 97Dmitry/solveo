@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { HistoryDrawer } from "./HistoryDrawer";
 import { snapshotFixture } from "../bridge/test-fixture";
@@ -73,7 +73,7 @@ describe("history drawer", () => {
     expect(dialog.textContent).toContain("Текущий чат будет закрыт");
     expect(onDelete).not.toHaveBeenCalled();
     await act(async () => {
-      fireEvent.click(screen.getAllByRole("button", { name: "Удалить" }).at(-1) ?? dialog);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Удалить" }));
       await Promise.resolve();
     });
     expect(onDelete).toHaveBeenCalledWith(["old", "first"]);
@@ -84,11 +84,71 @@ describe("history drawer", () => {
   it("cancels a single deletion without calling Go", () => {
     const onDelete = vi.fn(() => Promise.resolve(undefined));
     render(<HistoryDrawer {...props({ onDelete })} />);
-    fireEvent.click(screen.getByRole("button", { name: "Удалить чат Старый" }));
-    expect(screen.getByRole("alertdialog").textContent).toContain("Удалить 1 чат");
+    const trigger = screen.getByRole("button", { name: "Удалить чат Старый" });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("alertdialog").textContent).toContain("Удалить 1 чат «Старый»");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Отмена" }));
     fireEvent.click(screen.getByRole("button", { name: "Отмена" }));
+    expect(document.activeElement).toBe(trigger);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(onDelete).not.toHaveBeenCalled();
+  });
+  it("never deletes a hidden selection or offers stale search results", async () => {
+    vi.useFakeTimers();
+    const search = vi.fn(async (q: string) => {
+      if (q === "fail") throw new Error("Ошибка поиска");
+      return [
+        {
+          chat_id: "old",
+          title: "Старый",
+          snippet: "…про Go…",
+          matches: 1,
+          pinned: false,
+          updated_at: "2026-10-19T10:00:00Z",
+        },
+      ];
+    });
+    const options = props({ search });
+    render(<HistoryDrawer {...options} />);
+    fireEvent.click(screen.getByRole("button", { name: "Выбрать" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Выбрать чат Текущий" }));
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "go" } });
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.getByText("Выбрано: 0")).toBeTruthy();
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Выбрать все" }));
+    expect(screen.getByText("Выбрано: 1")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Удалить" }));
+    expect(screen.getByRole("alertdialog").textContent).toContain("«Старый»");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Отмена" }), { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.change(input, { target: { value: "fail" } });
+    expect(screen.queryByText("Старый")).toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(screen.getByRole("alert").textContent).toContain("Ошибка поиска");
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Удалить" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(options.onDelete).not.toHaveBeenCalled();
+  });
+  it("never silently shrinks the list being confirmed after a snapshot change", () => {
+    const options = props();
+    const { rerender } = render(<HistoryDrawer {...options} />);
+    fireEvent.click(screen.getByRole("button", { name: "Выбрать" }));
+    fireEvent.click(screen.getByRole("button", { name: "Выбрать все" }));
+    fireEvent.click(screen.getByRole("button", { name: "Удалить" }));
+    const next = snapshot();
+    next.history.pop();
+    rerender(<HistoryDrawer {...options} snapshot={next} />);
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("История изменилась");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Удалить" }));
+    expect(options.onDelete).not.toHaveBeenCalled();
   });
   it("pins and exports chats", async () => {
     const onPin = vi.fn();

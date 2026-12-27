@@ -2,6 +2,7 @@ package history
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -146,6 +147,69 @@ func TestOpenSettlesInterruptedDeletion(t *testing.T) {
 		t.Fatal("trash remains", entries)
 	}
 }
+
+func TestUncertainDeletionIsRetriedOnReopen(t *testing.T) {
+	for _, problem := range []error{os.ErrPermission, errors.New("disk I/O error")} {
+		t.Run(problem.Error(), func(t *testing.T) {
+			s, _ := Open(t.TempDir())
+			root, err := os.OpenRoot(s.Dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			kept, gone := savedChatWithImage(t, s), savedChatWithImage(t, s)
+			if err := root.Mkdir("trash", 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range []chat.Chat{kept, gone} {
+				name := "trash/" + c.ID + ".tmp"
+				if err := root.Rename("images/"+c.ID, name); err != nil {
+					t.Fatal(err)
+				}
+				lookup := &os.PathError{Op: "lstat", Path: c.ID + ".json", Err: problem}
+				if err := settleDeletion(root, name, c.ID, lookup); !errors.Is(err, problem) {
+					t.Fatal("lookup error was lost", err)
+				}
+				if _, err := root.Lstat(name + "/" + c.Attachments[0].ID + ".png"); err != nil {
+					t.Fatal("lost an image without confirming deletion", err)
+				}
+			}
+			if err := root.Remove("chats/" + gone.ID + ".json"); err != nil {
+				t.Fatal(err)
+			}
+			next, err := Open(s.Dir)
+			if err != nil || next.RecoveryError() != nil {
+				t.Fatal("failed to retry recovery", err)
+			}
+			if !exists(filepath.Join(s.Dir, kept.Attachments[0].Path)) || exists(filepath.Join(s.Dir, "trash", gone.ID+".tmp")) {
+				t.Fatal("recovery did not settle both deletions")
+			}
+		})
+	}
+}
+
+func TestStartupDoesNotFollowCleanupLinks(t *testing.T) {
+	for _, name := range []string{"exports", "trash"} {
+		t.Run(name, func(t *testing.T) {
+			dir, outside := t.TempDir(), t.TempDir()
+			temp := filepath.Join(outside, ".tmp-backup")
+			if err := os.Mkdir(temp, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(dir, name)); err != nil {
+				t.Skipf("directory symlinks unavailable: %v", err)
+			}
+			s, err := Open(dir)
+			if err != nil || !exists(temp) {
+				t.Fatal("startup cleanup escaped the archive or blocked startup", err)
+			}
+			if name == "trash" && s.RecoveryError() == nil {
+				t.Fatal("unsafe recovery directory went unnoticed")
+			}
+		})
+	}
+}
+
 func TestSearchTitlesQuestionsAndAnswers(t *testing.T) {
 	s, _ := Open(t.TempDir())
 	a := chat.New()

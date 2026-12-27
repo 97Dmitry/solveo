@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { Pencil, RefreshCw, RotateCcw, Send, SkipForward } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  SkipForward,
+} from "lucide-react";
 import type { QuestionCommand, QuestionState } from "../bridge/state";
 import { Button, IconButton } from "../ui/Button";
 import { sourceLabel } from "./actions";
@@ -13,6 +21,27 @@ const statuses: Record<QuestionState["status"], string> = {
   editing: "Ручная правка",
   error: "Сборка остановлена",
 };
+
+// On short viewports the card and the transcript share one space. Both stay mounted.
+export function QuestionToggle({ view }: { view: QuestionState }) {
+  const [expanded, setExpanded] = useState(false);
+  const title =
+    view.gap && !view.manual
+      ? "Пропуск звука"
+      : !view.enabled && !view.text && !view.error
+        ? "Сборщик вопросов"
+        : statuses[view.status];
+  return (
+    <Button
+      className="question-toggle"
+      aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}
+    >
+      <span>{expanded ? "К расшифровке" : title}</span>
+      {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+    </Button>
+  );
+}
 
 function draftHint(view: QuestionState) {
   if (!view.can_confirm) return "Ожидаю окончательных системных реплик или их анализа.";
@@ -127,7 +156,13 @@ export function QuestionCard({
           )}
         </div>
       </div>
-      {view.status === "draft" && <small className="question-hint">{draftHint(view)}</small>}
+      {view.gap && !view.manual ? (
+        <small className="segment-review">
+          Пропуск звука. Проверьте условие и подтвердите текст или исправьте вопрос.
+        </small>
+      ) : (
+        view.status === "draft" && <small className="question-hint">{draftHint(view)}</small>
+      )}
       {(error || view.error) && (
         <p role="alert" className="audio-error">
           {error || view.error}
@@ -215,7 +250,11 @@ export function QuestionCard({
           <summary>Исходные реплики ({view.sources.length})</summary>
           {view.sources.map((source) => (
             <p key={source.id}>
-              <small>{sourceLabel[source.track]}</small> {source.text}
+              <small>
+                {sourceLabel[source.track]}
+                {source.gap && " · пропуск звука"}
+              </small>{" "}
+              {source.text}
             </p>
           ))}
         </details>

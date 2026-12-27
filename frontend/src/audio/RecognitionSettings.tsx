@@ -25,7 +25,6 @@ export function RecognitionSettings({
   disabled: boolean;
   actions: AudioActions;
 }) {
-  const [key, setKey] = useState("");
   if (!audio.available)
     return (
       <section className="settings-section" aria-label="Распознаватель">
@@ -68,37 +67,13 @@ export function RecognitionSettings({
           <p className="audio-note">Распознаватель меняется только после отключения.</p>
         )}
         {provider.needs_key && !ready && (
-          <form
-            className="audio-key"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (key.trim() === "") return;
-              actions.setKey(provider.id, key);
-              setKey("");
-            }}
-          >
-            <label>
-              {provider.key_label}
-              <input
-                type="password"
-                autoComplete="off"
-                value={key}
-                placeholder={audio.key_configured ? "Ключ сохранён" : "Ключ не задан"}
-                onChange={(e) => setKey(e.target.value)}
-              />
-            </label>
-            <span className="key-state">
-              {audio.key_configured ? "Ключ сохранён" : "Ключ не задан"}
-            </span>
-            <Button type="submit" disabled={key.trim() === "" || disabled}>
-              Сохранить ключ
-            </Button>
-            {audio.key_configured && (
-              <Button disabled={disabled} onClick={() => actions.deleteKey(provider.id)}>
-                Удалить ключ
-              </Button>
-            )}
-          </form>
+          <ProviderKey
+            key={provider.id}
+            provider={provider}
+            configured={audio.key_configured}
+            disabled={!idle}
+            actions={actions}
+          />
         )}
         {ready ? (
           <p className="audio-note">Распознаватель подключён.</p>
@@ -123,7 +98,7 @@ export function RecognitionSettings({
                 Подготовить
               </Button>
             )}
-          {audio.busy === "" && !ready && audio.checks.length > 0 && (
+          {audio.busy === "" && !ready && (
             <Button disabled={!idle} onClick={actions.refresh}>
               Проверить снова
             </Button>
@@ -162,5 +137,52 @@ export function RecognitionSettings({
         )}
       </section>
     </>
+  );
+}
+
+// Remount on a provider switch, including switches received through polling.
+function ProviderKey({
+  provider,
+  configured,
+  disabled,
+  actions,
+}: {
+  provider: AudioState["provider"];
+  configured: boolean;
+  disabled: boolean;
+  actions: AudioActions;
+}) {
+  const [key, setKey] = useState("");
+  const status = configured ? "Ключ сохранён" : "Ключ не задан";
+  return (
+    <form
+      className="audio-key"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (disabled || key.trim() === "") return;
+        actions.setKey(provider.id, key);
+        setKey("");
+      }}
+    >
+      <label>
+        {provider.key_label}
+        <input
+          type="password"
+          autoComplete="off"
+          value={key}
+          placeholder={status}
+          onChange={(e) => setKey(e.target.value)}
+        />
+      </label>
+      <span className="key-state">{status}</span>
+      <Button type="submit" disabled={key.trim() === "" || disabled}>
+        Сохранить ключ
+      </Button>
+      {configured && (
+        <Button disabled={disabled} onClick={() => actions.deleteKey(provider.id)}>
+          Удалить ключ
+        </Button>
+      )}
+    </form>
   );
 }

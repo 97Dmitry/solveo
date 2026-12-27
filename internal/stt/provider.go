@@ -51,7 +51,7 @@ type Description struct {
 	MaxPhraseRunes int    `json:"max_phrase_runes"`
 }
 
-// SessionAPI is a running recognizer: streams of PCM in, Update/StreamError/error events out.
+// SessionAPI is a running recognizer: PCM in, Update/Backlog/StreamError/error events out.
 type SessionAPI interface {
 	Open(ctx context.Context, streamID, track string, phrases []string) error
 	Push(streamID string, rate, channels int, samples []float32) error

@@ -70,7 +70,7 @@ it("filters the whole timeline by text, highlights matches and marks sent phrase
   ];
   api.forChat.mockResolvedValue(doc);
   render(<AudioHistory chatID="chat-a" />);
-  await screen.findByText(/^30 фраз /);
+  await screen.findByText(/^30 фраз$/);
   await userEvent.type(screen.getByRole("searchbox", { name: "Поиск по истории" }), "фраза 1");
   await waitFor(() => expect(screen.getByText(/Найдено: 11 из 30/)).toBeTruthy());
   expect(rows()).toHaveLength(11);
@@ -129,7 +129,11 @@ it("requires confirmation for chat deletion and ignores completion after switchi
     screen.getByRole("button", { name: "Удалить голосовую историю этого чата" }),
   );
   expect(api.deleteChat).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole("button", { name: "Отмена" }));
+  expect(window.document.activeElement).toBe(screen.getByRole("button", { name: "Отмена" }));
+  await userEvent.keyboard("{Escape}");
+  expect(window.document.activeElement).toBe(
+    screen.getByRole("button", { name: "Удалить голосовую историю этого чата" }),
+  );
   await userEvent.click(
     screen.getByRole("button", { name: "Удалить голосовую историю этого чата" }),
   );
@@ -141,4 +145,19 @@ it("requires confirmation for chat deletion and ignores completion after switchi
   await act(async () => finishDelete());
   expect(rows()).toHaveLength(3);
   expect(rows()[0]?.textContent).toContain("Фраза 0");
+});
+it("drops the old chat's filter and confirmation immediately on a chat switch", async () => {
+  api.forChat.mockImplementation((id: string) => Promise.resolve(document(id, 3)));
+  const view = render(<AudioHistory chatID="chat-a" />);
+  await screen.findByText("Фраза 0");
+  await userEvent.type(screen.getByRole("searchbox"), "1");
+  await userEvent.click(screen.getByText(/^Подробности/));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Удалить голосовую историю этого чата" }),
+  );
+  view.rerender(<AudioHistory chatID="chat-b" />);
+  expect(screen.queryByText("Подтвердить удаление")).toBeNull();
+  expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
+  await screen.findByText("Фраза 0");
+  expect(api.deleteChat).not.toHaveBeenCalled();
 });

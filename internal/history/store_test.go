@@ -79,6 +79,78 @@ func TestFailedCopyPreservesOldDocument(t *testing.T) {
 		t.Fatal("old document changed")
 	}
 }
+
+func TestRetryAfterInterruptedImageCopy(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := savedChatWithImage(t, s)
+	dir := filepath.Join(s.Dir, "images", c.ID)
+	data := make([]byte, 70<<10)
+	data[len(data)-1] = 1
+	first := filepath.Join(t.TempDir(), "first.png")
+	third := filepath.Join(t.TempDir(), "third.png")
+	for _, name := range []string{first, filepath.Join(dir, "first.png")} {
+		if err := os.WriteFile(name, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.Attachments = append(c.Attachments, chat.Attachment{ID: "first"}, chat.Attachment{ID: "second"}, chat.Attachment{ID: "third"})
+	in := SaveInput{Chat: c, Sources: []Source{{"first", first}, {"second", first}, {"third", third}}}
+	s, err = Open(s.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The third source is missing. Only the second image belongs to this attempt.
+	if _, err := s.Save(in); err == nil {
+		t.Fatal("saved an incomplete set")
+	}
+	old, err := s.Load(c.ID)
+	if err != nil || len(old.Attachments) != 1 || exists(filepath.Join(dir, "second.png")) || !exists(filepath.Join(dir, "first.png")) {
+		t.Fatal("rollback changed existing files or left new images", err)
+	}
+	if err := os.WriteFile(third, []byte("third"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Crash after all copies, before the document replacement.
+	if err := os.WriteFile(filepath.Join(dir, "second.png"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "third.png"), []byte("third"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(s.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.Save(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Attachments) != 4 || saved.Attachments[1].Path != "images/"+c.ID+"/first.png" || in.Chat.Attachments[1].Path != "" {
+		t.Fatal("retry did not reuse the archived copy or mutated the caller")
+	}
+}
+
+func TestSaveNeverAdoptsConflictingImage(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	c := savedChatWithImage(t, s)
+	id := c.Attachments[0].ID
+	src := filepath.Join(t.TempDir(), "source.png")
+	for _, contents := range []string{"xng", "png-extra", "pn"} {
+		if err := os.WriteFile(src, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Save(SaveInput{Chat: c, Sources: []Source{{id, src}}}); err == nil {
+			t.Fatal("accepted a different file with the same ID")
+		}
+		if b, err := os.ReadFile(filepath.Join(s.Dir, c.Attachments[0].Path)); err != nil || string(b) != "png" {
+			t.Fatal("changed the original image", err)
+		}
+	}
+}
+
 func TestUnsafeImagePaths(t *testing.T) {
 	s, _ := Open(t.TempDir())
 	for _, p := range []string{"../../secret.png", "C:/secret.png", "/secret.png", "images/../secret.png", `images\x\a.png`} {

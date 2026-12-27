@@ -29,6 +29,8 @@ func TestRoundTripAndClone(t *testing.T) {
 		t.Fatal("ForChat created directory")
 	}
 	s := sample()
+	s.Segments[0].GapStart = s.StartedAt
+	s.Segments[0].GapEnd = s.StartedAt.Add(time.Second)
 	if err := store.Save(s); err != nil {
 		t.Fatal(err)
 	}
@@ -38,6 +40,15 @@ func TestRoundTripAndClone(t *testing.T) {
 	}
 	if len(got.Segments) != 350 || got.StartedAt.Location() != time.UTC || got.Segments[0].FinalAt.Location() != time.UTC {
 		t.Fatal("lost segments or UTC")
+	}
+	if row := got.Segments[0]; row.GapStart != s.StartedAt.UTC() || row.GapEnd != s.StartedAt.Add(time.Second).UTC() {
+		t.Fatal("gap not preserved in UTC", row)
+	}
+	for _, row := range []Segment{got.Segments[0], got.Segments[1]} {
+		row.GapEnd = got.StartedAt.Add(-time.Minute)
+		if ValidateSegment(row) == nil {
+			t.Fatal("accepted reversed or partial gap")
+		}
 	}
 	cloned := Clone(got)
 	cloned.Segments[0].Text = "changed"

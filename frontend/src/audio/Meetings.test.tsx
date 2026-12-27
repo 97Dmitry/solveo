@@ -42,7 +42,7 @@ it("starts only selected sources and keeps cloud processing explicit", async () 
   expect(api.command).toHaveBeenCalledTimes(1);
   expect(screen.getByText(/передаётся в Google только/)).toBeTruthy();
 });
-it("offers stop while main chat or recognition is unavailable", async () => {
+it("shows recording details without a second start or stop action", async () => {
   api.list.mockResolvedValue({ items: [], notice: "" });
   api.command.mockResolvedValue(undefined);
   render(
@@ -60,8 +60,8 @@ it("offers stop while main chat or recognition is unavailable", async () => {
       listening={false}
     />,
   );
-  await userEvent.click(screen.getByRole("button", { name: "Остановить запись" }));
-  expect(api.command).toHaveBeenCalledWith(expect.objectContaining({ action: "stop" }));
+  expect(await screen.findByText(/● Запись встречи/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Начать запись|Остановить запись/ })).toBeNull();
 });
 
 it("labels incomplete transcripts and sends partial summary only explicitly", async () => {

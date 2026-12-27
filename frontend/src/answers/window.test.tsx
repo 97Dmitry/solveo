@@ -157,6 +157,22 @@ it("keeps the open answer and its scroll position when a new question arrives", 
   expect(screen.queryByRole("button", { name: "Скопировать ответ" })).toBeNull();
 });
 
+it("brings the answer into view when opening a question near the bottom", async () => {
+  api.state.mockResolvedValue({ ...base, answers: { ...base.answers, items: [first, second] } });
+  render(<AnswersWindow />);
+  const question = await screen.findByRole("button", { name: /Как работают транзакции/ });
+  const viewport = screen.getByRole("region", { name: "Вопросы и ответы" });
+  const row = question.closest("li");
+  if (!row) throw new Error("Missing question row");
+  vi.spyOn(row, "offsetTop", "get").mockImplementation(() =>
+    question.getAttribute("aria-expanded") === "true" ? 330 : 420,
+  );
+  viewport.scrollTop = 220;
+  await userEvent.click(question);
+  expect(await screen.findByText("Атомарность")).toBeTruthy();
+  expect(viewport.scrollTop).toBe(330);
+});
+
 it("updates an open card in place and copies its completed answer", async () => {
   render(<AnswersWindow />);
   expect(await screen.findByText("Атомарность")).toBeTruthy();
@@ -221,7 +237,7 @@ it("updates an open card in place and copies its completed answer", async () => 
 
 it("inserts only the card reference and sends session controls against the displayed session", async () => {
   render(<AnswersWindow />);
-  await userEvent.click(await screen.findByRole("button", { name: "В поле ввода чата" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Вставить вопрос в чат" }));
   expect(api.command).toHaveBeenCalledWith("insertAnswer", "session", "first");
   await userEvent.click(screen.getByRole("button", { name: "Пауза" }));
   expect(api.command).toHaveBeenCalledWith("pauseAnswers", "session");
@@ -298,6 +314,11 @@ it("allows pausing work in progress and keeps save recovery available during tha
   expect(api.command).toHaveBeenCalledWith("retryAnswer", "session", "first", first.revision);
   await userEvent.click(screen.getByRole("button", { name: "Отбросить" }));
   expect(api.command).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Отмена" }));
+  await userEvent.keyboard("{Escape}");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Отбросить" }));
+  expect(api.command).toHaveBeenCalledTimes(2);
+  await userEvent.click(screen.getByRole("button", { name: "Отбросить" }));
   await userEvent.click(screen.getByRole("button", { name: "Отбросить ответ" }));
   expect(api.command).toHaveBeenCalledWith("discardAnswer", "session", "first", first.revision);
 });

@@ -19,9 +19,9 @@ function actions(): AudioActions {
     startListening: vi.fn(),
     stopListening: vi.fn(),
     clear: vi.fn(),
-    send: vi.fn(),
+    send: vi.fn().mockResolvedValue(true),
     sendUnsent: vi.fn(),
-    insert: vi.fn(),
+    insert: vi.fn().mockResolvedValue(true),
     selectProvider: vi.fn(),
     setKey: vi.fn(),
     deleteKey: vi.fn(),
@@ -166,6 +166,44 @@ it("labels sources and lets only final phrases be selected", async () => {
   expect(final.getAttribute("aria-pressed")).toBe("false");
 });
 
+it("offers interrupted speech for manual review only, outside send-new and send-selected", async () => {
+  const a = renderPanel(
+    audio({ segments: [{ ...seg("a:1", "неполный текст", false), incomplete: true }] }),
+  );
+  expect(
+    screen.getByRole("button", { name: "Отправить новые реплики" }).hasAttribute("disabled"),
+  ).toBe(true);
+  const row = screen.getByRole("button", { name: /неполный текст/ });
+  expect(row.textContent).toContain("Неполная фраза");
+  await userEvent.click(row);
+  expect(screen.queryByRole("button", { name: "Отправить" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "В поле ввода" }));
+  expect(a.insert).toHaveBeenCalledWith("неполный текст");
+  expect(a.send).not.toHaveBeenCalled();
+});
+
+it("keeps a final with missing audio out of both submission actions", async () => {
+  const a = renderPanel(
+    audio({
+      segments: [
+        {
+          ...seg("a:1", "с пропуском"),
+          gap: { track: "system", from: "2026-10-25T10:00:00Z", to: "2026-10-25T10:00:01Z" },
+        },
+      ],
+    }),
+  );
+  expect(
+    screen.getByRole("button", { name: "Отправить новые реплики" }).hasAttribute("disabled"),
+  ).toBe(true);
+  const row = screen.getByRole("button", { name: /с пропуском/ });
+  expect(row.textContent).toContain("Пропуск звука");
+  await userEvent.click(row);
+  expect(screen.queryByRole("button", { name: "Отправить" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "В поле ввода" }));
+  expect(a.insert).toHaveBeenCalledWith("с пропуском");
+});
+
 it("sends selected ids in transcript order and clears the selection", async () => {
   const a = renderPanel(
     audio({
@@ -173,8 +211,10 @@ it("sends selected ids in transcript order and clears the selection", async () =
       segments: [seg("a:1", "Первая"), seg("a:2", "Вторая"), seg("a:3", "Третья")],
     }),
   );
+  expect(screen.queryByRole("button", { name: "В поле ввода" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: /Третья/ }));
   await userEvent.click(screen.getByRole("button", { name: /Первая/ }));
+  expect(screen.queryByRole("button", { name: /Отправить новые реплики/ })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
   expect(a.send).toHaveBeenCalledWith(["a:1", "a:3"]);
   expect(screen.getByRole("button", { name: /Первая/ }).getAttribute("aria-pressed")).toBe("false");
@@ -187,7 +227,31 @@ it("inserts selected text into the composer and clears only the live list", asyn
   await userEvent.click(screen.getByRole("button", { name: "В поле ввода" }));
   expect(a.insert).toHaveBeenCalledWith("Первая\nВторая");
   await userEvent.click(screen.getByRole("button", { name: "Очистить расшифровку" }));
+  expect(a.clear).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Отмена" }));
+  await userEvent.keyboard("{Escape}");
+  const clear = screen.getByRole("button", { name: "Очистить расшифровку" });
+  expect(document.activeElement).toBe(clear);
+  await userEvent.click(clear);
+  await userEvent.click(screen.getByRole("button", { name: "Очистить" }));
   expect(a.clear).toHaveBeenCalled();
+});
+
+it.each(["Отправить", "В поле ввода"])("keeps selection after a failed «%s»", async (action) => {
+  const a = actions();
+  a.insert = vi.fn().mockResolvedValue(false);
+  a.send = vi.fn().mockResolvedValue(false);
+  renderPanel(audio({ segments: [seg("a:1", "Первая")] }), a);
+  const phrase = screen.getByRole("button", { name: /Первая/ });
+  await userEvent.click(phrase);
+  await userEvent.click(screen.getByRole("button", { name: action }));
+  expect(phrase.getAttribute("aria-pressed")).toBe("true");
+});
+
+it("offers a retry even when the first readiness check failed without any rows", async () => {
+  const a = renderPanel(audio({ error: "Нет ответа", checks: [] }));
+  await userEvent.click(settings().getByRole("button", { name: "Проверить снова" }));
+  expect(a.refresh).toHaveBeenCalledTimes(2);
 });
 
 it("disables sending while the chat cannot submit", async () => {
@@ -212,7 +276,7 @@ it("sends every interviewer phrase after the last sent one", async () => {
       ],
     }),
   );
-  const button = screen.getByRole("button", { name: "Новые реплики (2)" });
+  const button = screen.getByRole("button", { name: "Отправить новые реплики (2)" });
   expect(button.getAttribute("title")).toContain("Ctrl+Alt+Space");
   await userEvent.click(button);
   expect(a.sendUnsent).toHaveBeenCalledTimes(1);
@@ -239,7 +303,7 @@ it("shows a pending send, nothing new to send and send failures", () => {
     }),
   );
   expect(
-    (screen.getByRole("button", { name: "Новые реплики" }) as HTMLButtonElement).disabled,
+    screen.getByRole<HTMLButtonElement>("button", { name: "Отправить новые реплики" }).disabled,
   ).toBe(true);
   expect(screen.getByRole("alert").textContent).toContain(
     "Отправка новых реплик: Реплика собеседника ещё распознаётся",
@@ -247,7 +311,7 @@ it("shows a pending send, nothing new to send and send failures", () => {
   cleanup();
   renderPanel(audio({ segments: [seg("a:1", "вопрос")] }), actions(), false);
   expect(
-    (screen.getByRole("button", { name: "Новые реплики (1)" }) as HTMLButtonElement).disabled,
+    screen.getByRole<HTMLButtonElement>("button", { name: "Отправить новые реплики (1)" }).disabled,
   ).toBe(true);
 });
 
@@ -315,6 +379,40 @@ it("stores the key without ever showing the saved one", async () => {
   expect(field.value).toBe("");
   await userEvent.click(screen.getByRole("button", { name: "Удалить ключ" }));
   expect(a.deleteKey).toHaveBeenCalledWith("grok");
+});
+
+it("never carries an unsaved key to a different provider", async () => {
+  const a = actions();
+  const form = (provider: AudioState["provider"]) => (
+    <RecognitionSettings audio={audio({ provider })} disabled={false} actions={a} />
+  );
+  const panel = render(form(grok));
+  await userEvent.type(screen.getByLabelText("API-ключ xAI"), "placeholder");
+  panel.rerender(form({ ...grok, id: "gemini", key_label: "API-ключ Google" }));
+  expect(screen.getByLabelText<HTMLInputElement>("API-ключ Google").value).toBe("");
+  await userEvent.click(screen.getByRole("button", { name: "Сохранить ключ" }));
+  expect(a.setKey).not.toHaveBeenCalled();
+});
+
+it("reports lag per live source and clears the warning after recovery", () => {
+  const view = (lag: number) => (
+    <AudioAlerts
+      audio={audio({
+        sources: [
+          { track: "system", device: "System", active: true, error: "", lag_seconds: lag },
+          { track: "mic", device: "Mic", active: false, error: "Обрыв", lag_seconds: 10 },
+        ],
+      })}
+      window=""
+    />
+  );
+  const panel = render(view(7));
+  expect(screen.getByText(/Собеседник: распознавание отстаёт/).textContent).toBe(
+    "Собеседник: распознавание отстаёт на 7 с",
+  );
+  expect(screen.getByRole("alert").textContent).toBe("Микрофон: Обрыв");
+  panel.rerender(view(0));
+  expect(screen.queryByText(/отстаёт/)).toBeNull();
 });
 
 it("keeps stop and current failures outside the settings section", () => {

@@ -77,7 +77,7 @@ func (s *Session) fail(st *stream, message string) {
 	st.failed = true
 	s.mu.Unlock()
 	if !already {
-		s.emit(stt.StreamError{StreamID: st.id, Message: message})
+		s.emit(stt.StreamError{StreamID: st.id, Message: redactKey(message, s.key)})
 	}
 }
 
@@ -273,10 +273,7 @@ func (s *Session) read(ctx context.Context, conn *websocket.Conn, st *stream) {
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
-			// A phrase cut by the end of the stream still becomes final, so it can be sent.
-			for _, u := range a.finish() {
-				s.emit(u)
-			}
+			// A socket close is not an acknowledgement of the last partial.
 			if s.ctx.Err() == nil && !s.closing(st) {
 				if lastErr != "" {
 					s.fail(st, "xAI: "+lastErr)
@@ -295,7 +292,7 @@ func (s *Session) read(ctx context.Context, conn *websocket.Conn, st *stream) {
 			for _, u := range a.apply(ev) {
 				s.emit(u)
 			}
-			if ev.SpeechFinal {
+			if ev.IsFinal && ev.SpeechFinal {
 				select {
 				case st.finals <- struct{}{}:
 				default:
@@ -304,6 +301,9 @@ func (s *Session) read(ctx context.Context, conn *websocket.Conn, st *stream) {
 		case "transcript.done":
 			for _, u := range a.finish() {
 				s.emit(u)
+			}
+			if s.closing(st) {
+				return
 			}
 		case "error":
 			// Most xAI errors close the connection (reported above); parse errors keep it open.
@@ -327,7 +327,6 @@ type assembler struct {
 	n, rev int
 	active bool
 	locked string
-	last   string // text of the latest update of the active utterance
 	ev     xaiEvent
 }
 
@@ -370,7 +369,7 @@ func (a *assembler) with(text string) string {
 }
 
 func (a *assembler) update(kind, text string, ev xaiEvent) stt.Update {
-	a.last, a.ev = text, ev
+	a.ev = ev
 	a.rev++
 	if kind == stt.KindStarted {
 		a.rev = 0
@@ -380,18 +379,20 @@ func (a *assembler) update(kind, text string, ev xaiEvent) stt.Update {
 		StartSample: start, EndSample: start + int64(ev.Duration*16000), Text: text}
 }
 
-// finish closes the active utterance with its latest text.
+// transcript.done covers the entire stream. Only close a fully locked tail;
+// an interim suffix stays visible for manual review.
 func (a *assembler) finish() []stt.Update {
-	if !a.active {
+	if !a.active || !a.ev.IsFinal {
 		return nil
 	}
-	u := a.update(stt.KindFinal, a.last, a.ev)
+	u := a.update(stt.KindFinal, a.locked, a.ev)
 	a.active, a.locked = false, ""
 	return []stt.Update{u}
 }
 
 func (a *assembler) apply(ev xaiEvent) []stt.Update {
-	if strings.TrimSpace(ev.Text) == "" && !ev.SpeechFinal {
+	complete := ev.IsFinal && ev.SpeechFinal
+	if strings.TrimSpace(ev.Text) == "" && !complete {
 		return nil
 	}
 	var out []stt.Update
@@ -404,7 +405,7 @@ func (a *assembler) apply(ev xaiEvent) []stt.Update {
 	}
 	text := a.with(ev.Text)
 	switch {
-	case ev.SpeechFinal:
+	case complete:
 		out = append(out, a.update(stt.KindFinal, text, ev))
 		a.active, a.locked = false, ""
 	case ev.IsFinal:
