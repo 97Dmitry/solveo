@@ -375,7 +375,12 @@ export default function App() {
         </footer>
       </section>
       {panel !== "closed" && (
-        <Drawer key={panel} title={panelTitle[panel]} onClose={close}>
+        <Drawer
+          key={panel}
+          title={panelTitle[panel]}
+          onClose={close}
+          error={panel === "settings" || panel === "history" ? state.error : ""}
+        >
           {panel === "configuration" && (
             <ChatSettings
               loadModels={loadModels}
@@ -417,6 +422,9 @@ export default function App() {
                 },
                 onCancelLogin: () => {
                   void actions.cancelLogin();
+                },
+                onCancelCheck: (id) => {
+                  void actions.cancel(id);
                 },
                 onOpenLink: actions.openLink,
               }}

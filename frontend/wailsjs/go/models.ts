@@ -575,6 +575,7 @@ export namespace app {
 	    kind: string;
 	    phase: string;
 	    message: string;
+	    error?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Operation(source);
@@ -586,6 +587,7 @@ export namespace app {
 	        this.kind = source["kind"];
 	        this.phase = source["phase"];
 	        this.message = source["message"];
+	        this.error = source["error"];
 	    }
 	}
 	export class ProfileInput {

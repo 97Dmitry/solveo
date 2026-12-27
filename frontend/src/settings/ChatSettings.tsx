@@ -227,12 +227,15 @@ export function ChatSettings({
   };
   const filesDirty =
     changedFiles.add_context_files.length + changedFiles.remove_context_files.length > 0;
+  const invalidSelection = !canUseConfig(form);
+  const cannotSave =
+    disabled ||
+    invalidSelection ||
+    readingFiles ||
+    (filesDirty && lockedFiles) ||
+    !snapshot.controls.can_edit_config;
   const interviewFields = form.dialogue_type === "" || form.dialogue_type === "interview";
   const codeLanguage = interviewFields || form.dialogue_type === "programming";
-  const invalidSelection =
-    catalog.status === "ready" &&
-    (unavailable(form.model, form.reasoning) ||
-      (form.parallel_answers && unavailable(form.fast_model, form.fast_reasoning)));
   const change = <K extends keyof ChatConfig>(key: K, value: ChatConfig[K]) =>
     setForm((previous) => ({ ...previous, [key]: value }));
   return (
@@ -240,7 +243,7 @@ export function ChatSettings({
       className="settings-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (invalidSelection || disabled || readingFiles || (filesDirty && lockedFiles)) return;
+        if (cannotSave) return;
         setError("");
         setSaveFailed(false);
         const parsed = configSchema.safeParse(form);
@@ -261,7 +264,11 @@ export function ChatSettings({
       }}
     >
       <p className="form-intro">
-        Подготовьте контекст до начала работы. Сохранение не отправляет запрос модели.
+        {snapshot.controls.can_edit_config
+          ? "Сохранение не отправляет запрос модели."
+          : snapshot.provider_id !== snapshot.provider.id
+            ? "Чат доступен только для чтения. Настройки можно сохранить как профиль."
+            : "Сохранить настройки можно после завершения текущей операции."}
       </p>
       {profileActions && (
         <ProfileControls
@@ -504,17 +511,7 @@ export function ChatSettings({
         <Button onClick={onClose} disabled={disabled}>
           Отмена
         </Button>
-        <Button
-          type="submit"
-          className="primary"
-          disabled={
-            disabled ||
-            invalidSelection ||
-            readingFiles ||
-            (filesDirty && lockedFiles) ||
-            !snapshot.controls.can_edit_config
-          }
-        >
+        <Button type="submit" className="primary" disabled={cannotSave}>
           {saving ? "Сохраняю…" : "Сохранить преднастройку"}
         </Button>
       </div>

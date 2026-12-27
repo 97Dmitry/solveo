@@ -4,10 +4,12 @@ import { IconButton } from "./Button";
 export function Drawer({
   title,
   onClose,
+  error,
   children,
 }: {
   title: string;
   onClose: () => void;
+  error?: string;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -43,6 +45,11 @@ export function Drawer({
           <X size={19} />
         </IconButton>
       </div>
+      {error && (
+        <div className="drawer-error" role="alert">
+          {error}
+        </div>
+      )}
       <div className="drawer-body">{children}</div>
     </dialog>
   );

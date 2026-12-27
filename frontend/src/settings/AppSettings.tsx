@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import {
   errorText,
@@ -15,6 +15,7 @@ export type ConnectionActions = {
   loadAccount: () => Promise<AccountState>;
   onLogin: () => void;
   onCancelLogin: () => void;
+  onCancelCheck: (id: string) => void;
   onOpenLink: (url: string) => void;
 };
 export type DiagnosticsActions = {
@@ -62,31 +63,35 @@ export function AppSettings({
   onExit: () => void;
 }) {
   const [tab, setTab] = useState<Tab>(initialTab);
-  const [fontSize, setFontSize] = useState(snapshot.settings.font_size);
+  const body = useRef<HTMLDivElement>(null);
+  const [preview, setPreview] = useState<number | null>(null);
+  const fontSize = preview ?? snapshot.settings.font_size;
+  const commitFont = () => {
+    setPreview(null);
+    if (!busy && fontSize !== snapshot.settings.font_size) {
+      onSettings({ ...snapshot.settings, font_size: fontSize });
+    }
+  };
+  const { operation } = snapshot;
+  const checking = operation.kind === "check" && operation.phase === "requesting";
   return (
-    <div className="settings-body">
+    <div className="settings-body" ref={body}>
       {snapshot.controls.can_discard && (
-        <div className="recovery" role="alert">
-          <h3>Не удалось сохранить результат</h3>
-          <p>
-            Ответ остаётся в приложении. Повторите сохранение или явно начните новый чат без
-            сохранения.
-          </p>
-          <div className="button-row">
-            <Button className="primary" onClick={onRetrySave}>
-              Повторить сохранение
-            </Button>
-            <Button className="danger" onClick={onDiscard}>
-              Новый без сохранения
-            </Button>
-          </div>
-        </div>
+        <SaveRecovery
+          key={`${snapshot.active_chat_id}:${operation.id}:${operation.phase}`}
+          disabled={busy || operation.phase !== "save-pending"}
+          onRetry={onRetrySave}
+          onDiscard={onDiscard}
+        />
       )}
       <Tabs.Root
         className="settings-tabs"
         value={tab}
         onValueChange={(value) => {
-          if (isTab(value)) setTab(value);
+          if (isTab(value)) {
+            setTab(value);
+            if (body.current) body.current.scrollTop = 0;
+          }
         }}
       >
         <Tabs.List className="settings-tab-list" aria-label="Разделы настроек">
@@ -107,6 +112,7 @@ export function AppSettings({
           <label>
             Тема
             <select
+              disabled={busy}
               value={snapshot.settings.theme}
               onChange={(e) => {
                 const value = e.target.value;
@@ -122,6 +128,7 @@ export function AppSettings({
             Масштаб интерфейса
             <select
               aria-label="Масштаб интерфейса"
+              disabled={busy}
               aria-describedby="ui-scale-help"
               value={snapshot.settings.ui_scale}
               onChange={(event) => {
@@ -150,20 +157,19 @@ export function AppSettings({
               type="range"
               min={14}
               max={30}
+              disabled={busy}
               value={fontSize}
-              onChange={(e) => setFontSize(Number(e.target.value))}
-              onPointerUp={() => onSettings({ ...snapshot.settings, font_size: fontSize })}
-              onKeyUp={() => onSettings({ ...snapshot.settings, font_size: fontSize })}
-              onBlur={() => {
-                if (fontSize !== snapshot.settings.font_size)
-                  onSettings({ ...snapshot.settings, font_size: fontSize });
-              }}
+              onChange={(e) => setPreview(Number(e.target.value))}
+              onPointerUp={commitFont}
+              onKeyUp={commitFont}
+              onBlur={commitFont}
             />
           </label>
           <label className="switch-row">
             <span>Поверх всех окон</span>
             <input
               type="checkbox"
+              disabled={busy}
               checked={snapshot.settings.always_on_top}
               onChange={(e) =>
                 onSettings({ ...snapshot.settings, always_on_top: e.target.checked })
@@ -190,7 +196,7 @@ export function AppSettings({
           forceMount
           hidden={tab !== "answers"}
         >
-          <GlobalInstructions settings={snapshot.settings} onSettings={onSettings} />
+          <GlobalInstructions busy={busy} settings={snapshot.settings} onSettings={onSettings} />
         </Tabs.Content>
         <Tabs.Content
           className="settings-form"
@@ -198,20 +204,42 @@ export function AppSettings({
           forceMount
           hidden={tab !== "connection"}
         >
+          <h3>{snapshot.provider.label}</h3>
+          {tab === "connection" && (
+            <Account login={snapshot.login} actions={connection} busy={busy} />
+          )}
           <p className="form-intro">
-            {snapshot.provider.label} с отдельным профилем Solveo: ваши настройки Codex, плагины и
-            skills не используются, поэтому нужен собственный вход. Проверка выполнит отдельный
-            короткий запрос и не изменит чат.
+            У Solveo отдельный вход в Codex. Проверка отправит короткий запрос без истории чата.
           </p>
-          <Account login={snapshot.login} actions={connection} />
           <div className="button-row">
-            <Button disabled={!snapshot.controls.can_submit} onClick={onCheck}>
-              Проверить соединение
+            {checking ? (
+              <Button
+                disabled={busy || !snapshot.controls.can_cancel}
+                onClick={() => connection.onCancelCheck(operation.id)}
+              >
+                Отменить проверку
+              </Button>
+            ) : (
+              <Button disabled={busy || !snapshot.controls.can_submit} onClick={onCheck}>
+                Проверить соединение
+              </Button>
+            )}
+            <Button disabled={busy} onClick={onLog}>
+              Журнал запроса
             </Button>
-            <Button onClick={onLog}>Журнал запроса</Button>
           </div>
+          {operation.kind === "check" && (
+            <p className="check-result" role={operation.error ? "alert" : "status"}>
+              {operation.error || operation.message}
+            </p>
+          )}
           <div className="form-divider" />
-          <Diagnostics snapshot={snapshot} actions={diagnostics} onSettings={onSettings} />
+          <Diagnostics
+            snapshot={snapshot}
+            actions={diagnostics}
+            onSettings={onSettings}
+            busy={busy}
+          />
         </Tabs.Content>
         <Tabs.Content
           className="settings-form"
@@ -233,14 +261,89 @@ export function AppSettings({
   );
 }
 
+function SaveRecovery({
+  disabled,
+  onRetry,
+  onDiscard,
+}: {
+  disabled: boolean;
+  onRetry: () => void;
+  onDiscard: () => void;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const start = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  useEffect(() => {
+    if (confirm) cancel.current?.focus();
+    else if (returnFocus.current) start.current?.focus();
+  }, [confirm]);
+  return (
+    <div
+      className="recovery"
+      role="alert"
+      onKeyDown={(event) => {
+        if (confirm && event.key === "Escape") {
+          event.preventDefault();
+          setConfirm(false);
+        }
+      }}
+    >
+      {confirm ? (
+        <>
+          <h3>Начать новый чат без ответа?</h3>
+          <p>Несохранённый ответ будет потерян. Черновик и снимки перейдут в новый чат.</p>
+          <div className="button-row">
+            <Button ref={cancel} onClick={() => setConfirm(false)}>
+              Отмена
+            </Button>
+            <Button className="danger" disabled={disabled} onClick={onDiscard}>
+              Отбросить ответ
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <h3>Ответ не сохранён</h3>
+          <p>Повторное сохранение не отправит вопрос модели ещё раз.</p>
+          <div className="button-row">
+            <Button className="primary" disabled={disabled} onClick={onRetry}>
+              Повторить сохранение
+            </Button>
+            <Button
+              ref={start}
+              disabled={disabled}
+              onClick={() => {
+                returnFocus.current = true;
+                setConfirm(true);
+              }}
+            >
+              Новый чат…
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 // Account shows the sign-in state of Solveo's own Codex profile and runs the
 // device-code login. Go owns the login state.
-function Account({ login, actions }: { login: Snapshot["login"]; actions: ConnectionActions }) {
+function Account({
+  login,
+  actions,
+  busy,
+}: {
+  login: Snapshot["login"];
+  actions: ConnectionActions;
+  busy: boolean;
+}) {
+  const [attempt, setAttempt] = useState(0);
   const [account, setAccount] = useState<{ key: string; value: AccountState | string } | null>(
     null,
   );
   // Re-read the account whenever the login outcome changes.
-  const key = `${login.state}:${login.id}`;
+  const key = `${login.state}:${login.id}:${attempt}`;
   const load = actions.loadAccount;
   useEffect(() => {
     let live = true;
@@ -268,6 +371,11 @@ function Account({ login, actions }: { login: Snapshot["login"]; actions: Connec
               ? `Вход выполнен${status.kind ? ` (${status.kind})` : ""}`
               : "Вход не выполнен"}
       </div>
+      {typeof status === "string" && status !== "" && (
+        <Button className="align-start" onClick={() => setAttempt((value) => value + 1)}>
+          Проверить вход ещё раз
+        </Button>
+      )}
       {login.state === "pending" && (
         <div className="login-prompt">
           <p>Откройте страницу входа и введите код:</p>
@@ -276,18 +384,22 @@ function Account({ login, actions }: { login: Snapshot["login"]; actions: Connec
             <Button className="primary" onClick={() => actions.onOpenLink(login.url)}>
               Открыть страницу входа
             </Button>
-            <Button onClick={actions.onCancelLogin}>Отменить вход</Button>
+            <Button disabled={busy} onClick={actions.onCancelLogin}>
+              Отменить вход
+            </Button>
           </div>
         </div>
       )}
       {login.state === "failed" && (
         <div className="login-prompt">
           <p>{login.error || "Вход не выполнен"}</p>
-          <Button onClick={actions.onCancelLogin}>Закрыть</Button>
+          <Button disabled={busy} onClick={actions.onCancelLogin}>
+            Закрыть
+          </Button>
         </div>
       )}
       {login.state !== "pending" && typeof status !== "string" && !status.signed_in && (
-        <Button className="primary" onClick={actions.onLogin}>
+        <Button className="primary" disabled={busy} onClick={actions.onLogin}>
           Войти в Codex
         </Button>
       )}
@@ -297,9 +409,11 @@ function Account({ login, actions }: { login: Snapshot["login"]; actions: Connec
 
 function GlobalInstructions({
   settings,
+  busy,
   onSettings,
 }: {
   settings: Config;
+  busy: boolean;
   onSettings: (config: Config) => void;
 }) {
   const [draft, setDraft] = useState({
@@ -332,7 +446,7 @@ function GlobalInstructions({
       {!parsed.success && <p role="alert">Не более 16384 символов Unicode</p>}
       <Button
         className="primary align-start"
-        disabled={!parsed.success || text === settings.global_instructions}
+        disabled={busy || !parsed.success || text === settings.global_instructions}
         onClick={() => {
           const value = globalInstructionsSchema.safeParse(text);
           if (value.success) onSettings({ ...settings, global_instructions: value.data });
@@ -348,10 +462,12 @@ function GlobalInstructions({
 function Diagnostics({
   snapshot,
   actions,
+  busy,
   onSettings,
 }: {
   snapshot: Snapshot;
   actions: DiagnosticsActions;
+  busy: boolean;
   onSettings: (config: Config) => void;
 }) {
   const available = snapshot.diagnostics.available;
@@ -370,6 +486,7 @@ function Diagnostics({
         <span>Записывать тексты вопросов, ответов и расшифровок</span>
         <input
           type="checkbox"
+          disabled={busy}
           aria-describedby="log-content-help"
           checked={snapshot.settings.diagnostics.include_content}
           onChange={(e) =>
@@ -385,10 +502,10 @@ function Diagnostics({
         длины текстов. Уже записанные журналы не меняются.
       </p>
       <div className="button-row">
-        <Button disabled={!available} onClick={actions.onOpenLogs}>
+        <Button disabled={busy || !available} onClick={actions.onOpenLogs}>
           Открыть папку журналов
         </Button>
-        <Button disabled={!available} onClick={actions.onArchive}>
+        <Button disabled={busy || !available} onClick={actions.onArchive}>
           Собрать архив диагностики
         </Button>
       </div>

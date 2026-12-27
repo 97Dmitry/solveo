@@ -183,6 +183,7 @@ type Operation struct {
 	Kind    string `json:"kind"`
 	Phase   string `json:"phase"`
 	Message string `json:"message"`
+	Error   string `json:"error,omitempty"`
 }
 type Controls struct {
 	CanSubmit     bool `json:"can_submit"`

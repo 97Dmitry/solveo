@@ -18,7 +18,8 @@ function setup(overrides: Partial<Parameters<typeof HotkeySettings>[0]> = {}) {
   render(<HotkeySettings {...props} />);
   return props;
 }
-const field = (name: string) => screen.getByRole("button", { name: `Сочетание: ${name}` });
+const field = (name: string) =>
+  screen.getByRole("button", { name: (value) => value.startsWith(`Сочетание: ${name}, `) });
 describe("hotkey settings", () => {
   it("records a layout-independent shortcut while global hotkeys are paused", () => {
     const props = setup();
@@ -34,6 +35,7 @@ describe("hotkey settings", () => {
     });
     expect(props.suspend).toHaveBeenLastCalledWith(false);
     expect(field("Показать / скрыть окно").textContent).toBe("Ctrl+Shift+H");
+    expect(field("Показать / скрыть окно").getAttribute("aria-label")).toContain("Ctrl+Shift+H");
     fireEvent.click(screen.getByRole("button", { name: "Сохранить сочетания" }));
     expect(props.onSave).toHaveBeenCalledWith({ ...defaults(), toggle: "Ctrl+Shift+H" });
   });

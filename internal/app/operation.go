@@ -628,6 +628,7 @@ func (c *Controller) CheckConnection() (string, error) {
 	id := chat.ID()
 	cfg := c.active.Config
 	ctx, cancel := context.WithCancel(c.ctx)
+	c.err = ""
 	c.op = operation{Operation: Operation{ID: id, Kind: kindCheck, Phase: phaseRequesting, Message: "Проверяю соединение"}, cancel: cancel}
 	c.changedLocked()
 	c.workers.Add(1)
@@ -646,12 +647,17 @@ func (c *Controller) CheckConnection() (string, error) {
 			c.mu.Unlock()
 			return
 		}
-		if e != nil {
-			c.err = e.Error()
-		} else {
-			c.err = ""
+		// The general notification can be replaced by an unrelated event.
+		// Keep this result on the operation, independent of that notification.
+		result := Operation{Kind: kindCheck, Phase: phaseIdle, Message: "Соединение работает"}
+		if errors.Is(e, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+			result.Message = "Проверка отменена"
+		} else if e != nil {
+			result.Message = ""
+			result.Error = e.Error()
+			c.err = result.Error
 		}
-		c.op = operation{Operation: Operation{Phase: phaseIdle, Message: out.Text}}
+		c.op = operation{Operation: result}
 		c.prepareChatLocked()
 		c.changedLocked()
 		c.mu.Unlock()

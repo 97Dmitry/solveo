@@ -278,6 +278,7 @@ const operationSchema = z.object({
   kind: z.string(),
   phase: z.enum(["idle", "selecting", "capturing", "saving", "requesting", "save-pending"]),
   message: z.string(),
+  error: z.string().optional(),
 } satisfies Shape<app.Operation>);
 const draftSchema = z.object({
   text: z.string(),

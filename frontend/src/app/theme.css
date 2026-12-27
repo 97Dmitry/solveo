@@ -698,6 +698,25 @@ kbd {
   display: flex;
   flex-direction: column;
 }
+.drawer-error,
+.check-result {
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 1.4;
+  margin: 0;
+  overflow-wrap: anywhere;
+  background: var(--panel);
+}
+.drawer-error,
+.check-result[role="alert"] {
+  color: var(--danger);
+}
+.drawer-error {
+  flex-shrink: 0;
+  max-height: 19%;
+  overflow: auto;
+  border-bottom: 1px solid var(--line);
+}
 /* Secondary actions in panels are outlined so they read as buttons, not text. */
 .drawer .button:not(.primary):not(.icon-button):not(.settings-tab) {
   border-color: var(--line);
@@ -710,9 +729,10 @@ kbd {
   border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
 }
 .settings-body {
-  display: flex;
-  flex-direction: column;
   flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scroll-padding-top: 52px;
 }
 .settings-body > .recovery {
   margin: 16px 20px 0;
@@ -726,10 +746,10 @@ kbd {
   padding: 6px 14px 0;
   background: var(--canvas);
   border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
 }
 .settings-tab {
+  flex: 1 0 auto;
   padding: 9px 10px 10px;
   border: 0;
   border-bottom: 2px solid transparent;
@@ -770,6 +790,9 @@ kbd {
   justify-content: space-between;
   gap: 12px;
 }
+.exit-row .button {
+  flex-shrink: 0;
+}
 .drawer::backdrop {
   background: #0005;
 }
@@ -796,6 +819,13 @@ kbd {
   flex-direction: column;
   gap: 17px;
   font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.settings-form .button:not(.icon-button) {
+  white-space: normal;
+}
+.settings-form :is(input, select, textarea, button, summary) {
+  scroll-margin-block: 6px 74px;
 }
 .form-intro {
   color: var(--muted);
@@ -894,6 +924,7 @@ kbd {
 }
 .switch-row input {
   accent-color: var(--accent);
+  flex-shrink: 0;
   width: 17px;
   height: 17px;
 }
@@ -903,6 +934,7 @@ kbd {
 input[type="range"] {
   accent-color: var(--accent);
   width: 100%;
+  margin-inline: 0;
 }
 .shortcuts {
   display: grid;
@@ -930,6 +962,10 @@ input[type="range"] {
   padding: 15px;
   border: 1px solid var(--danger);
   border-radius: 8px;
+}
+.recovery h3 {
+  font-size: 16px;
+  margin: 0;
 }
 .recovery p {
   font-size: 14px;
@@ -1336,15 +1372,6 @@ input[type="range"] {
     gap: 3px;
   }
 }
-@media (max-width: 560px) {
-  .settings-form {
-    padding: 17px;
-  }
-  .form-footer {
-    margin: 0 -17px -17px;
-    padding: 10px 17px 12px;
-  }
-}
 @container main (height < 570px) {
   .app-header {
     padding-block: 6px;
@@ -1639,6 +1666,9 @@ input[type="range"] {
 .form-footer > [role="alert"] {
   flex-basis: 100%;
   margin: 0;
+  max-height: 17cqh;
+  overflow: auto;
+  color: var(--danger);
 }
 .section-heading {
   display: flex;
@@ -1732,7 +1762,7 @@ input[type="range"] {
 }
 .hotkey-row {
   display: grid;
-  grid-template-columns: 1fr minmax(120px, auto) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(128px, 38%) auto;
   gap: 4px 8px;
   align-items: center;
   font-size: 14px;
@@ -1745,6 +1775,8 @@ input[type="range"] {
   color: var(--text);
   font-size: 13px;
   text-align: center;
+  overflow-wrap: anywhere;
+  min-height: 32px;
 }
 .hotkey-field.recording {
   border-color: var(--accent);
@@ -1755,6 +1787,76 @@ input[type="range"] {
   margin: 0;
   font-size: 12px;
   color: var(--danger);
+}
+.hotkey-actions {
+  position: sticky;
+  bottom: 0;
+  padding: 8px 0;
+  background: var(--canvas);
+  border-top: 1px solid var(--line);
+}
+@container drawer (width < 420px) or (height < 460px) {
+  .settings-body > .recovery {
+    margin: 10px;
+    padding: 10px;
+    gap: 7px;
+  }
+  .settings-tab-list {
+    padding: 2px 6px 0;
+  }
+  .settings-tab {
+    font-size: 13px;
+    padding: 8px 5px;
+  }
+  .settings-form {
+    padding: 12px;
+    gap: 12px;
+  }
+  .form-footer {
+    margin: 0 -12px -12px;
+    padding: 6px 12px;
+  }
+  .form-intro,
+  .recovery p {
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .settings-form .button:not(.icon-button),
+  .recovery .button {
+    font-size: 13px;
+    padding: 6px 8px;
+  }
+  .settings-form input:not([type="checkbox"]):not([type="range"]),
+  .settings-form textarea,
+  .settings-form select {
+    padding: 6px 8px;
+  }
+  .settings-form label {
+    gap: 4px;
+  }
+  .profile-controls {
+    padding: 8px;
+  }
+  .hotkey-actions {
+    position: static;
+  }
+}
+@container drawer (width < 420px) {
+  .profile-row,
+  .exit-row,
+  .form-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .hotkey-row {
+    font-size: 13px;
+    grid-template-columns: minmax(0, 1fr) minmax(114px, 36%) auto;
+    gap: 4px;
+  }
+  .hotkey-field {
+    padding-inline: 4px;
+  }
 }
 .audio-checks,
 .audio-sources,
@@ -1989,7 +2091,7 @@ input[type="range"] {
   font-size: 13px;
   line-height: 1.5;
 }
-@media (max-width: 560px) {
+@container drawer (width < 420px) {
   .help-key {
     grid-template-columns: 1fr;
   }
