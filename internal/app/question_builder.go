@@ -166,20 +166,22 @@ func (c *Controller) scheduleQuestionLocked() {
 	c.question.timer = time.AfterFunc(delay, c.analyzeQuestion)
 }
 func (c *Controller) observeQuestion(chatID string, s questionbuilder.Segment) {
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return
+	if c.observeChatQuestion(chatID, s) && c.autoAnswers != nil && s.Track == "system" {
+		c.autoAnswers.observeAutoQuestion(s)
 	}
-	defer func() {
-		c.mu.Unlock()
-		if a := c.autoAnswers; a != nil && s.Track == "system" {
-			a.observeAutoQuestion(s)
-		}
-	}()
+}
+
+// A buffered final still belongs to the original chat. Only a live source
+// may also contribute to the currently armed automatic session.
+func (c *Controller) observeChatQuestion(chatID string, s questionbuilder.Segment) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
 	b := c.question.builders[chatID]
 	if b == nil {
-		return
+		return true
 	}
 	b.Observe(s)
 	if v := b.View(); v.Error != "" {
@@ -194,6 +196,7 @@ func (c *Controller) observeQuestion(chatID string, s questionbuilder.Segment) {
 		c.scheduleQuestionLocked()
 		c.scheduleAutomaticQuestionLocked()
 	}
+	return true
 }
 
 func (c *Controller) observeAutoQuestion(s questionbuilder.Segment) {

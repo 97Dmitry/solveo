@@ -60,7 +60,6 @@ type audioHistoryState struct {
 	chatRevision   uint64
 	utterances     map[string]string
 	started        map[string]string
-	streamRuns     map[string]string
 	deleted        map[string]bool
 	docs           map[string]*audioHistoryDoc
 	streams        map[string]string
@@ -83,7 +82,6 @@ func (c *Controller) initAudioHistory() {
 	h.utteranceChats = map[string]string{}
 	h.streamChats = map[string]string{}
 	h.started = map[string]string{}
-	h.streamRuns = map[string]string{}
 	h.docs = map[string]*audioHistoryDoc{}
 	h.deleted = map[string]bool{}
 	h.streams = map[string]string{}
@@ -127,11 +125,14 @@ func (c *Controller) initAudioHistory() {
 		c.audio.mu.Unlock()
 	}}
 }
-func (c *Controller) beginAudioHistoryLocked(providerID, label string, dictionary []string) string {
+func (c *Controller) beginAudioHistoryLocked(providerID, label string, dictionary []string) {
 	if c.deps.Audio.History == nil {
-		return ""
+		return
 	}
 	h := &c.audio.history
+	if h.current != "" {
+		c.endAudioHistoryLocked()
+	}
 	c.pruneAudioHistoryLocked()
 	total := 0
 	for _, doc := range h.docs {
@@ -139,17 +140,13 @@ func (c *Controller) beginAudioHistoryLocked(providerID, label string, dictionar
 	}
 	if total+8192 > 64<<20 {
 		h.limit = "История новых сеансов приостановлена: восстановите запись на диск"
-		return ""
-	}
-	if h.current != "" {
-		c.endAudioHistoryLocked()
+		return
 	}
 	id := chat.ID()
 	h.docs[id] = &audioHistoryDoc{runID: h.runID, session: audiohistory.Session{ChatID: h.chatID, ID: id, ProviderID: providerID, ProviderLabel: label, StartedAt: c.deps.Now().UTC(), Dictionary: slices.Clone(dictionary), Sources: []audiohistory.Source{}, Segments: []audiohistory.Segment{}, Errors: []audiohistory.Failure{}, Submissions: []audiohistory.Submission{}}, revision: 1, seen: map[string]bool{}, bytes: 8192}
 	h.current = id
 	h.limit = ""
 	h.persist.mark()
-	return id
 }
 func (c *Controller) endAudioHistoryLocked() {
 	h := &c.audio.history

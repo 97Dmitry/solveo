@@ -3,7 +3,6 @@ package app
 import (
 	"encoding/hex"
 	"errors"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,36 +30,48 @@ func (c *Controller) syncAudioHistoryChat() {
 		h.segments = map[string]string{}
 		c.audioChangedLocked()
 	}
-	old := h.docs[h.current]
-	if old == nil || old.session.ChatID == id || (!a.listening && a.busy != audioBusyOpening) {
+	if !changed || (!a.listening && a.busy != audioBusyOpening) {
 		return
 	}
-	provider, label, dictionary, runID := old.session.ProviderID, old.session.ProviderLabel, slices.Clone(old.session.Dictionary), old.runID
-	sources := slices.Clone(old.session.Sources)
-	c.endAudioHistoryLocked()
-	newID := c.beginAudioHistoryLocked(provider, label, dictionary)
-	if doc := h.docs[newID]; doc != nil {
-		doc.runID = runID
-		doc.session.Sources = sources
+	if old := h.docs[h.current]; old != nil && old.session.ChatID != id {
+		s := old.session
+		c.beginAudioHistoryLocked(s.ProviderID, s.ProviderLabel, s.Dictionary)
 	}
-	for stream, run := range h.streamRuns {
-		if run == runID {
-			h.streams[stream] = newID
-			h.streamChats[stream] = id
+	a.bindActiveHistorySourcesLocked()
+}
+
+func (a *audioState) bindActiveHistorySourcesLocked() {
+	h := &a.history
+	doc := h.docs[h.current]
+	// A failed source may still have buffered events, even while the other
+	// source in the same run continues capturing for the new chat.
+	for _, s := range a.sources {
+		if !s.view.Active {
+			continue
+		}
+		h.streams[s.stream], h.streamChats[s.stream] = h.current, h.chatID
+		if doc != nil {
+			doc.session.Sources = append(doc.session.Sources, audiohistory.Source{StreamID: s.stream, Track: s.view.Track, Device: s.view.Device})
+		}
+	}
+	for stream, failure := range a.opening {
+		if failure == "" && a.tracks[stream].pending != nil {
+			h.streams[stream], h.streamChats[stream] = h.current, h.chatID
 		}
 	}
 }
+
 func (c *Controller) bindAudioHistoryUtterance(stream, id string) {
 	c.audio.mu.Lock()
 	defer c.audio.mu.Unlock()
 	h := &c.audio.history
-	if id == "" || h.utterances[id] != "" {
+	if id == "" || h.utteranceChats[id] != "" || h.streamChats[stream] == "" {
 		return
 	}
+	h.utteranceChats[id] = h.streamChats[stream]
+	h.started[id] = c.deps.Now().UTC().Format(time.RFC3339Nano)
 	if session := h.streams[stream]; session != "" {
 		h.utterances[id] = session
-		h.utteranceChats[id] = h.streamChats[stream]
-		h.started[id] = c.deps.Now().UTC().Format(time.RFC3339Nano)
 	}
 }
 func (c *Controller) pinAudioHistoryUtterance(stream, id string) func() {

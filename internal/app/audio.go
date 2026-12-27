@@ -805,11 +805,14 @@ func (c *Controller) startListening(startCtx context.Context, requireSystem bool
 		historyProvider = c.audioProvider()
 	}
 	description := historyProvider.Describe()
-	historyID := a.history.current
+	// A replacement system stream has its own source metadata. Seal the
+	// previous part before recording it; in-flight mic utterances stay pinned.
+	a.history.runID = chat.ID()
+	c.beginAudioHistoryLocked(description.ID, description.Label, phrases)
 	tracks := []audio.Source{audio.System}
-	if !retrySystem {
-		a.history.runID = chat.ID()
-		historyID = c.beginAudioHistoryLocked(description.ID, description.Label, phrases)
+	if retrySystem {
+		a.bindActiveHistorySourcesLocked()
+	} else {
 		tracks = append(tracks, audio.Mic)
 	}
 	a.mu.Unlock()
@@ -822,11 +825,8 @@ func (c *Controller) startListening(startCtx context.Context, requireSystem bool
 		a.mu.Lock()
 		a.tracks[s.stream] = newAudioTrack(string(src))
 		a.opening[s.stream] = ""
-		if historyID != "" {
-			a.history.streams[s.stream] = a.history.current
-			a.history.streamRuns[s.stream] = a.history.runID
-			a.history.streamChats[s.stream] = a.history.chatID
-		}
+		a.history.streams[s.stream] = a.history.current
+		a.history.streamChats[s.stream] = a.history.chatID
 		a.mu.Unlock()
 		err := session.Open(startCtx, s.stream, string(src), phrases)
 		if err == nil {
@@ -1032,12 +1032,17 @@ func (c *Controller) applyAudioUpdate(u stt.Update) {
 	a.delivery.Lock()
 	defer a.delivery.Unlock()
 	var observed *questionbuilder.Segment
+	var live bool
 	var ownerChat string
 	var notices []gapNotice
 	defer func() {
 		c.deliverGaps(notices)
 		if observed != nil {
-			c.observeQuestion(ownerChat, *observed)
+			if live {
+				c.observeQuestion(ownerChat, *observed)
+			} else {
+				c.observeChatQuestion(ownerChat, *observed)
+			}
 		}
 	}()
 	a.mu.Lock()
@@ -1077,6 +1082,9 @@ func (c *Controller) applyAudioUpdate(u stt.Update) {
 	if final {
 		delete(source.pending, u.UtteranceID)
 		delete(a.history.started, u.UtteranceID)
+		if a.history.utterances[u.UtteranceID] == "" {
+			delete(a.history.utteranceChats, u.UtteranceID)
+		}
 		if text != "" && utterance.logContent && c.logContent.Load() {
 			c.logger.Info("transcript final", "track", track, "utterance", u.UtteranceID, c.content("text", text))
 		}
@@ -1084,6 +1092,9 @@ func (c *Controller) applyAudioUpdate(u stt.Update) {
 		source.pending[u.UtteranceID] = utterance
 	}
 	if !incomplete {
+		live = slices.ContainsFunc(a.sources, func(s *audioSource) bool {
+			return s.stream == u.StreamID && s.view.Active
+		})
 		observed = &questionbuilder.Segment{ID: u.UtteranceID, Track: track, Text: text, At: at, Final: final, Gap: gap}
 	}
 	if ownerChat != a.history.chatID {
