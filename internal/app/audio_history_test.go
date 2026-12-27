@@ -9,8 +9,104 @@ import (
 	"time"
 
 	"github.com/97Dmitry/solveo/internal/audiohistory"
+	"github.com/97Dmitry/solveo/internal/questionbuilder"
 	"github.com/97Dmitry/solveo/internal/stt"
 )
+
+func TestGapRequiresReviewAndSurvivesBothArchives(t *testing.T) {
+	h := setupAudioHistory(t, audiohistory.New(t.TempDir()))
+	h.listen(t)
+	c := h.c
+	c.mu.Lock()
+	b := c.questionLocked()
+	b.Enable(true)
+	c.mu.Unlock()
+	stream := h.session.stream("system")
+	id := stream + ":2"
+	c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: id, Kind: stt.KindStarted})
+	from := time.Now().UTC()
+	to := from.Add(30 * time.Millisecond)
+	c.noteAudioGap(stream, from, from.Add(10*time.Millisecond))
+	c.noteAudioGap(stream, from.Add(20*time.Millisecond), to)
+	c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: stream + ":1", Kind: stt.KindFinal, Revision: 1, Text: "previous"})
+	c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: id, Kind: stt.KindFinal, Revision: 1, Text: "Explain channels"})
+	gap := questionbuilder.Gap{Track: "system", From: historyTime(from), To: historyTime(to)}
+	rows := c.AudioSnapshot().Segments
+	if len(rows) != 2 || rows[0].Gap != gap || rows[1].Gap.Track != "" {
+		t.Fatal("late final took the gap", rows)
+	}
+	c.mu.Lock()
+	in, ok := b.Begin(time.Now())
+	err := b.Apply(in, questionbuilder.Result{HasQuestion: true, Ready: true, Text: "Explain channels", SourceIDs: []string{id}}, nil)
+	c.mu.Unlock()
+	if !ok || err != nil {
+		t.Fatal("analysis failed", ok, err)
+	}
+	v := c.QuestionSnapshot()
+	if v.CanSend || !v.CanConfirm || v.Gap != gap {
+		t.Fatal(v)
+	}
+	cmd := QuestionCommand{ChatID: v.ChatID, ID: v.ID, Revision: v.Revision, Version: v.Version, Action: "confirm"}
+	if _, err = c.SendQuestion(cmd); err == nil {
+		t.Fatal("sent an unreviewed question")
+	}
+	if err = c.QuestionCommand(cmd); err != nil {
+		t.Fatal(err)
+	}
+	v = c.QuestionSnapshot()
+	if _, err = c.SendQuestion(QuestionCommand{ChatID: v.ChatID, ID: v.ID, Version: v.Version, Revision: v.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	<-h.provider.started
+	h.provider.finish <- nil
+	waitIdle(t, c)
+	doc, err := h.store.Load(v.ChatID)
+	if err != nil || len(doc.Messages) == 0 {
+		t.Fatal("read chat", err)
+	}
+	if q := doc.Messages[0].Question; q == nil || q.Gap != gap || len(q.Sources) != 1 || q.Sources[0].Gap != gap {
+		t.Fatal("lost source evidence", q)
+	}
+	archive, err := c.LoadChatAudioHistory(v.ChatID)
+	if err != nil || len(archive.Segments) != 2 || len(archive.Errors) != 1 {
+		t.Fatal("read speech history", archive, err)
+	}
+	for _, row := range archive.Segments {
+		if (row.ID == id) != (row.Gap == gap) {
+			t.Fatal("wrong audio history gap", row)
+		}
+	}
+}
+
+func TestOverlappingGapsStayWithTheirUtteranceAndChat(t *testing.T) {
+	h := setupAudioHistory(t, audiohistory.New(t.TempDir()))
+	h.listen(t)
+	c := h.c
+	stream := h.session.stream("system")
+	first, second := stream+":1", stream+":2"
+	chat := c.Snapshot().ActiveChatID
+	c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: first, Kind: stt.KindStarted})
+	from := time.Now().UTC()
+	c.noteAudioGap(stream, from, from.Add(10*time.Millisecond))
+	c.deliverAudioGaps()
+	if _, err := c.NewChat(); err != nil {
+		t.Fatal(err)
+	}
+	next := c.Snapshot().ActiveChatID
+	c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: second, Kind: stt.KindStarted})
+	c.noteAudioGap(stream, from.Add(time.Second), from.Add(2*time.Second))
+	c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: second, Kind: stt.KindFinal, Revision: 1, Text: "new"})
+	c.applyAudioUpdate(stt.Update{StreamID: stream, UtteranceID: first, Kind: stt.KindFinal, Revision: 1, Text: "old"})
+	for owner, start := range map[string]time.Time{chat: from, next: from.Add(time.Second)} {
+		doc, err := c.LoadChatAudioHistory(owner)
+		if err != nil || len(doc.Segments) != 1 || doc.Segments[0].Gap.From != historyTime(start) || len(doc.Errors) != 1 {
+			t.Fatal("gap linked to wrong chat", doc, err)
+		}
+	}
+	if rows := c.AudioSnapshot().Segments; len(rows) != 1 || rows[0].Text != "new" || rows[0].Gap.From != historyTime(from.Add(time.Second)) {
+		t.Fatal(rows)
+	}
+}
 
 func TestAudioHistorySurvivesRestartClearAndDisplayEviction(t *testing.T) {
 	archive := audiohistory.New(t.TempDir())

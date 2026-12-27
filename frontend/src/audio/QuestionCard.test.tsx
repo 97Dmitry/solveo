@@ -3,7 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { questionFixture } from "../bridge/test-fixture";
-import { QuestionCard } from "./QuestionCard";
+import { QuestionCard, QuestionToggle } from "./QuestionCard";
 import { QuestionSettings } from "./QuestionSettings";
 
 afterEach(cleanup);
@@ -136,6 +136,29 @@ it("shows a completed model draft as awaiting review and confirms without sendin
   expect(execute).toHaveBeenCalledWith(
     expect.objectContaining({ action: "confirm", id: "q", chat_id: "chat", revision: 1 }),
   );
+});
+it("warns about a gap in both compact and expanded views before confirming", async () => {
+  const execute = vi.fn().mockResolvedValue(undefined);
+  const view = questionFixture();
+  view.gap = { track: "system", from: "2026-10-25T10:00:00Z", to: "2026-10-25T10:00:01Z" };
+  view.id = "q";
+  view.text = "Что случилось?";
+  view.status = "draft";
+  view.can_confirm = true;
+  render(
+    <>
+      <QuestionToggle view={view} />
+      <QuestionCard view={view} busy={false} canSend execute={execute} onOpenSettings={vi.fn()} />
+    </>,
+  );
+  expect(screen.getByRole("button", { name: /Пропуск звука/ })).toBeTruthy();
+  expect(screen.getByText(/проверьте условие/i)).toBeTruthy();
+  expect(screen.queryByText(/Модель оставила вопрос/)).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Отправить вопрос" }).disabled).toBe(
+    true,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Подтвердить этот текст" }));
+  expect(execute).toHaveBeenCalledWith(expect.objectContaining({ action: "confirm", id: "q" }));
 });
 it("does not offer confirmation while new system speech is unresolved", () => {
   render(

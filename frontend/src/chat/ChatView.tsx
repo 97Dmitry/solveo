@@ -299,7 +299,10 @@ const MessageRow = memo(function MessageRow({
         )}
         {message.question && (
           <details className="question-provenance">
-            <summary>Исходные реплики вопроса · версия {message.question.version}</summary>
+            <summary>
+              Исходные реплики вопроса · версия {message.question.version}
+              {message.question.gap && " · был пропуск звука"}
+            </summary>
             {message.question.previous_question_id && (
               <Button
                 onClick={() => {
@@ -315,7 +318,8 @@ const MessageRow = memo(function MessageRow({
             )}
             {message.question.sources.map((source) => (
               <p key={source.id}>
-                {source.track === "system" ? "Собеседник" : "Микрофон"}: {source.text}
+                {source.track === "system" ? "Собеседник" : "Микрофон"}
+                {source.gap && " (пропуск звука)"}: {source.text}
               </p>
             ))}
           </details>

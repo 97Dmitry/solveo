@@ -51,6 +51,7 @@ export namespace app {
 	    }
 	}
 	export class TranscriptSegment {
+	    gap?: questionbuilder.Gap;
 	    provider_label?: string;
 	    id: string;
 	    track: string;
@@ -66,6 +67,7 @@ export namespace app {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.gap = this.convertValues(source["gap"], questionbuilder.Gap);
 	        this.provider_label = source["provider_label"];
 	        this.id = source["id"];
 	        this.track = source["track"];
@@ -75,6 +77,24 @@ export namespace app {
 	        this.incomplete = source["incomplete"];
 	        this.sent = source["sent"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class AudioHistoryView {
 	    notice?: string;
@@ -697,6 +717,7 @@ export namespace app {
 	    }
 	}
 	export class QuestionView {
+	    gap?: questionbuilder.Gap;
 	    origin?: string;
 	    id: string;
 	    version: number;
@@ -726,6 +747,7 @@ export namespace app {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.gap = this.convertValues(source["gap"], questionbuilder.Gap);
 	        this.origin = source["origin"];
 	        this.id = source["id"];
 	        this.version = source["version"];
@@ -1778,6 +1800,7 @@ export namespace meeting {
 export namespace questionbuilder {
 	
 	export class Segment {
+	    gap?: Gap;
 	    id: string;
 	    track: string;
 	    text: string;
@@ -1791,6 +1814,7 @@ export namespace questionbuilder {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.gap = this.convertValues(source["gap"], Gap);
 	        this.id = source["id"];
 	        this.track = source["track"];
 	        this.text = source["text"];
@@ -1798,8 +1822,43 @@ export namespace questionbuilder {
 	        this.final = source["final"];
 	        this.seq = source["seq"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Gap {
+	    track: string;
+	    from: string;
+	    to: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Gap(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.track = source["track"];
+	        this.from = source["from"];
+	        this.to = source["to"];
+	    }
 	}
 	export class Card {
+	    gap?: Gap;
 	    origin?: string;
 	    id: string;
 	    version: number;
@@ -1814,6 +1873,7 @@ export namespace questionbuilder {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.gap = this.convertValues(source["gap"], Gap);
 	        this.origin = source["origin"];
 	        this.id = source["id"];
 	        this.version = source["version"];
@@ -1841,6 +1901,7 @@ export namespace questionbuilder {
 		    return a;
 		}
 	}
+	
 
 }
 

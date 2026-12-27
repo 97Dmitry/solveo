@@ -19,7 +19,17 @@ const (
 	Window      = 120 * time.Second
 )
 
+// Gap bounds the interval containing dropped audio, not the duration of
+// silence. The strings are UTC timestamps like Segment.At. Keep it a value:
+// snapshots and saved questions must not share mutable live metadata.
+type Gap struct {
+	Track string `json:"track"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+}
+
 type Segment struct {
+	Gap   Gap    `json:"gap,omitempty,omitzero"`
 	ID    string `json:"id"`
 	Track string `json:"track"`
 	Text  string `json:"text"`
@@ -34,6 +44,7 @@ const (
 )
 
 type Card struct {
+	Gap                Gap       `json:"gap,omitempty,omitzero"`
 	Origin             string    `json:"origin,omitempty"`
 	ID                 string    `json:"id"`
 	Version            uint64    `json:"version"`
@@ -152,6 +163,19 @@ func (b *Builder) Interrupt(id string) {
 	}
 }
 
+// MarkGap protects the question already on screen or under analysis, even
+// when no provider final follows. A frozen user edit owns only earlier speech.
+func (b *Builder) MarkGap(g Gap) {
+	if g.Track != "system" || !b.enabled || b.manual || b.editing ||
+		(b.current.ID == "" && b.running == nil && !b.pendingSystem()) {
+		return
+	}
+	if b.current.Gap != g {
+		b.current.Gap = g
+		b.revision++
+	}
+}
+
 func (b *Builder) Observe(s Segment) {
 	if b.ignored[s.ID] {
 		if s.Track == "system" && b.current.ID != "" {
@@ -197,6 +221,7 @@ func (b *Builder) Observe(s Segment) {
 		return
 	}
 	b.window = append(b.window, s)
+	b.MarkGap(s.Gap)
 	b.revision++
 	at, _ := time.Parse(time.RFC3339Nano, s.At)
 	b.trim(at)
@@ -232,7 +257,7 @@ func (b *Builder) Begin(now time.Time) (Input, bool) {
 // BeginDraftCheck lets an automatic caller reconsider one settled draft without
 // new speech. It cannot make the draft ready by itself.
 func (b *Builder) BeginDraftCheck(now time.Time) (Input, bool) {
-	if !b.needsDraftCheck || !b.View().CanConfirm {
+	if !b.needsDraftCheck || b.current.Gap.Track != "" || !b.View().CanConfirm {
 		return Input{}, false
 	}
 	return b.begin(now, true)
@@ -394,6 +419,9 @@ func additionalCard(in Input, extra AdditionalQuestion) (Card, error) {
 		}
 		seen[id] = true
 		card.Sources = append(card.Sources, in.Segments[i])
+		if in.Segments[i].Gap.Track == "system" {
+			card.Gap = in.Segments[i].Gap
+		}
 	}
 	return card, ValidateSources(card.Sources)
 }
@@ -455,6 +483,15 @@ func (b *Builder) Apply(in Input, r Result, err error) error {
 		b.current.Origin = OriginAutomatic
 		b.current.Text = r.Text
 		b.current.Sources = sources
+		// Sources can come from the tail left behind by a saved manual card.
+		// Do not clear an existing warning if the model omits that source.
+		if b.current.Gap.Track == "" {
+			for _, s := range sources {
+				if s.Gap.Track == "system" {
+					b.current.Gap = s.Gap
+				}
+			}
+		}
 		b.current.Refinement = r.Refinement
 		b.current.PreviousQuestionID = targetQuestion(in, r).ID
 		b.ready = r.Ready
@@ -677,8 +714,9 @@ func (b *Builder) View() View {
 	v.Unincluded = b.seq > b.processed || len(b.partial) > 0 || b.pausedStale
 	hasText := b.current.ID != "" && strings.TrimSpace(b.current.Text) != ""
 	fresh := b.err == "" && b.running == nil && !b.pausedStale && (b.frozen || (!b.pendingSystem() && len(b.partial) == 0))
-	v.CanSend = b.ready && hasText && !b.editing && (b.manual || fresh)
-	v.CanConfirm = hasText && !b.ready && !b.manual && !b.editing && fresh
+	needsReview := b.current.Gap.Track != ""
+	v.CanSend = b.ready && hasText && !b.editing && (b.manual || (fresh && !needsReview))
+	v.CanConfirm = hasText && (!b.ready || needsReview) && !b.manual && !b.editing && fresh
 	switch {
 	case b.editing:
 		v.Status = "editing"

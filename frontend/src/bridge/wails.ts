@@ -15,6 +15,7 @@ import { imageBase64 } from "./attachments";
 import { createReporter } from "../diagnostics/report";
 import {
   audioSchema,
+  gapSchema,
   questionSchema,
   accountSchema,
   configSchema,
@@ -321,6 +322,7 @@ const audioHistoryDocumentSchema = z.object({
         provider_label: z.string().max(1024).optional(),
         track: z.enum(["system", "mic"]),
         started_at: z.iso.datetime(),
+        gap: gapSchema.optional(),
         text: z.string().max(65536),
         final: z.boolean(),
       }),

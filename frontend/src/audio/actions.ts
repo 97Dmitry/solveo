@@ -1,3 +1,5 @@
+import type { TranscriptSegment } from "../bridge/state";
+
 // Commands the detached window forwards to the parent; Go owns every resulting state.
 export type AudioActions = {
   refresh: () => void;
@@ -20,15 +22,12 @@ export const sourceLabel = { system: "Собеседник", mic: "Микроф�
 
 // unsentCount counts interviewer phrases after the last sent phrase, like Go's «send new phrases».
 export function unsentCount(
-  segments: readonly {
-    track: string;
-    sent?: boolean | undefined;
-    incomplete?: boolean | undefined;
-  }[],
+  segments: readonly Pick<TranscriptSegment, "track" | "sent" | "incomplete" | "gap">[],
 ): number {
   let start = 0;
   segments.forEach((s, i) => {
     if (s.sent === true) start = i + 1;
   });
-  return segments.slice(start).filter((s) => s.track === "system" && !s.incomplete).length;
+  return segments.slice(start).filter((s) => s.track === "system" && !s.incomplete && !s.gap)
+    .length;
 }

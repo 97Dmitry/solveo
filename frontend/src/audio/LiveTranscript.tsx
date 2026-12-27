@@ -27,7 +27,7 @@ export function LiveTranscript({
   );
   const selected = new Set([...picked].filter((id) => selectable.has(id)));
   const chosen = audio.segments.filter((s) => selected.has(s.id));
-  const requiresReview = chosen.some((s) => !s.final || s.incomplete);
+  const requiresReview = chosen.some((s) => !s.final || s.incomplete || s.gap);
   const toggle = (id: string) => {
     const next = new Set(selected);
     if (next.has(id)) next.delete(id);

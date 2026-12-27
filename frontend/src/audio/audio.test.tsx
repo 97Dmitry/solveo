@@ -182,6 +182,28 @@ it("offers interrupted speech for manual review only, outside send-new and send-
   expect(a.send).not.toHaveBeenCalled();
 });
 
+it("keeps a final with missing audio out of both submission actions", async () => {
+  const a = renderPanel(
+    audio({
+      segments: [
+        {
+          ...seg("a:1", "с пропуском"),
+          gap: { track: "system", from: "2026-10-25T10:00:00Z", to: "2026-10-25T10:00:01Z" },
+        },
+      ],
+    }),
+  );
+  expect(
+    screen.getByRole("button", { name: "Отправить новые реплики" }).hasAttribute("disabled"),
+  ).toBe(true);
+  const row = screen.getByRole("button", { name: /с пропуском/ });
+  expect(row.textContent).toContain("Пропуск звука");
+  await userEvent.click(row);
+  expect(screen.queryByRole("button", { name: "Отправить" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "В поле ввода" }));
+  expect(a.insert).toHaveBeenCalledWith("с пропуском");
+});
+
 it("sends selected ids in transcript order and clears the selection", async () => {
   const a = renderPanel(
     audio({

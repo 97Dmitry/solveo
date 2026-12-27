@@ -10,6 +10,7 @@ import (
 
 	"github.com/97Dmitry/solveo/internal/audiohistory"
 	"github.com/97Dmitry/solveo/internal/chat"
+	"github.com/97Dmitry/solveo/internal/questionbuilder"
 )
 
 type AudioHistoryStore interface {
@@ -195,6 +196,10 @@ func (c *Controller) recordAudioFinalLocked(stream string, segment TranscriptSeg
 		started = c.deps.Now().UTC()
 	}
 	row := audiohistory.Segment{ID: segment.ID, StreamID: stream, Track: segment.Track, Text: segment.Text, StartedAt: started, FinalAt: c.deps.Now().UTC()}
+	if segment.Gap.Track != "" {
+		row.GapStart, _ = time.Parse(time.RFC3339Nano, segment.Gap.From)
+		row.GapEnd, _ = time.Parse(time.RFC3339Nano, segment.Gap.To)
+	}
 	if len(doc.session.Segments) >= audiohistory.MaxSegments {
 		message := "Достигнут лимит 10000 реплик в сеансе; новые реплики остаются только на экране"
 		h.limit = message
@@ -219,9 +224,16 @@ func (c *Controller) recordAudioFinalLocked(stream string, segment TranscriptSeg
 	h.persist.mark()
 }
 func (c *Controller) recordAudioErrorLocked(stream, message string) {
+	c.recordUtteranceErrorLocked(stream, "", message)
+}
+
+func (c *Controller) recordUtteranceErrorLocked(stream, utterance, message string) {
 	c.logger.Warn("speech error", "track", c.audio.trackName(stream), "error", message)
 	h := &c.audio.history
-	id := h.streams[stream]
+	id := h.utterances[utterance]
+	if id == "" {
+		id = h.streams[stream]
+	}
 	if id == "" {
 		id = h.current
 		if id == "" && len(c.audio.sources) > 0 {
@@ -257,7 +269,11 @@ func (c *Controller) loadAudioHistory(id string) (AudioHistoryView, error) {
 	}
 	out = AudioHistoryView{ChatID: s.ChatID, ID: s.ID, ProviderID: s.ProviderID, ProviderLabel: s.ProviderLabel, StartedAt: historyTime(s.StartedAt), EndedAt: historyTime(s.EndedAt), Dictionary: append([]string{}, s.Dictionary...), Sources: append([]audiohistory.Source{}, s.Sources...), Segments: []TranscriptSegment{}, Errors: []AudioHistoryFailure{}, Submissions: []AudioHistorySubmission{}}
 	for _, r := range s.Segments {
-		out.Segments = append(out.Segments, TranscriptSegment{ID: r.ID, Track: r.Track, StartedAt: historyTime(r.StartedAt), Text: r.Text, Final: true, ProviderLabel: s.ProviderLabel})
+		segment := TranscriptSegment{ID: r.ID, Track: r.Track, StartedAt: historyTime(r.StartedAt), Text: r.Text, Final: true, ProviderLabel: s.ProviderLabel}
+		if !r.GapStart.IsZero() {
+			segment.Gap = questionbuilder.Gap{Track: r.Track, From: historyTime(r.GapStart), To: historyTime(r.GapEnd)}
+		}
+		out.Segments = append(out.Segments, segment)
 	}
 	for _, e := range s.Errors {
 		out.Errors = append(out.Errors, AudioHistoryFailure{At: historyTime(e.At), Track: e.Track, Message: e.Message})

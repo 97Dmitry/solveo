@@ -62,7 +62,7 @@ export function TranscriptList({
               aria-pressed={selected.has(s.id)}
               disabled={!s.final && !s.incomplete}
               title={
-                s.incomplete
+                s.incomplete || s.gap
                   ? "Перенесите текст в поле ввода и проверьте его перед отправкой"
                   : s.final
                     ? s.sent === true
@@ -82,8 +82,10 @@ export function TranscriptList({
                   <time dateTime={s.started_at}>{time.format(new Date(s.started_at))}</time>
                 </span>
               </span>
-              {s.incomplete && (
-                <strong className="segment-review">Неполная фраза · только в поле ввода</strong>
+              {(s.incomplete || s.gap) && (
+                <strong className="segment-review">
+                  {s.gap ? "Пропуск звука" : "Неполная фраза"} · только в поле ввода
+                </strong>
               )}
               <span className="segment-text">{s.text || "…"}</span>
             </button>

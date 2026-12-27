@@ -204,6 +204,12 @@ func (c *Controller) observeAutoQuestion(s questionbuilder.Segment) {
 		return
 	}
 	b := c.questionLocked()
+	if s.Gap.Track == "system" {
+		// A restart can precede the final event of a damaged utterance.
+		// Leave it for manual review without blocking subsequent questions.
+		b.Interrupt(s.ID)
+		return
+	}
 	substantive := s.Final && !questionbuilder.IsFiller(s.Text)
 	if s.Final && !substantive {
 		// Let a final clear its partial without turning noise into new evidence.
@@ -314,7 +320,7 @@ func (c *Controller) acceptQuestionLocked(cmd QuestionCommand) (questionbuilder.
 	if cmd.ChatID != c.active.ID || cmd.ID != v.ID || cmd.Version != v.Version {
 		return questionbuilder.Card{}, ErrStale
 	}
-	if !v.CanSend {
+	if !v.CanSend || (!v.Manual && c.pendingSystemGaps.Load() != 0) {
 		return questionbuilder.Card{}, errors.New("Вопрос ещё уточняется или требует ручного сохранения")
 	}
 	return v.Card, nil
@@ -411,6 +417,9 @@ func (c *Controller) QuestionCommand(cmd QuestionCommand) error {
 			return err
 		}
 	case "confirm":
+		if c.pendingSystemGaps.Load() != 0 {
+			return ErrStale
+		}
 		if err := b.Confirm(); err != nil {
 			return err
 		}

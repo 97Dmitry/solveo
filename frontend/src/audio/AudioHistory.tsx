@@ -261,6 +261,12 @@ function ChatTimeline({ chatID }: { chatID: string }) {
                   {sent.has(row.id) && <span className="history-sent">отправлено в чат</span>}
                   <time dateTime={row.started_at}>{clock.format(new Date(row.started_at))}</time>
                 </span>
+                {row.gap && (
+                  <strong className="segment-review">
+                    Пропуск звука · {clock.format(new Date(row.gap.from))}–
+                    {clock.format(new Date(row.gap.to))}
+                  </strong>
+                )}
                 <span className="segment-text">
                   <Highlight text={row.text} query={needle} />
                 </span>

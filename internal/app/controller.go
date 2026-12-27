@@ -77,6 +77,9 @@ type Controller struct {
 	autoError   string
 	autoStart   autoStart
 	autoUpdate  *autoSessionUpdate // only used by the auxiliary controller
+	// Shared by the two question controllers. Capture cannot take either
+	// controller lock, but loss must veto dispatch before the pump runs.
+	pendingSystemGaps *atomic.Int64
 
 	// Session log (diagnostics.go); logContent mirrors settings.Diagnostics.IncludeContent.
 	logger     *slog.Logger
@@ -107,18 +110,19 @@ func newScopedController(d Dependencies, autoSession bool) (*Controller, error) 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Controller{
-		deps:        d,
-		ctx:         ctx,
-		cancel:      cancel,
-		revision:    1,
-		settings:    cfg,
-		summaries:   list,
-		drafts:      map[string]Draft{},
-		queues:      map[string][]queued{},
-		requests:    map[string]bool{},
-		op:          operation{Operation: Operation{Phase: phaseIdle}},
-		autoSession: autoSession,
-		autoError:   d.AutoError,
+		deps:              d,
+		ctx:               ctx,
+		cancel:            cancel,
+		revision:          1,
+		settings:          cfg,
+		summaries:         list,
+		drafts:            map[string]Draft{},
+		queues:            map[string][]queued{},
+		requests:          map[string]bool{},
+		op:                operation{Operation: Operation{Phase: phaseIdle}},
+		autoSession:       autoSession,
+		autoError:         d.AutoError,
+		pendingSystemGaps: new(atomic.Int64),
 
 		streams:     map[streamKey]StreamBlock{},
 		streamOpen:  map[streamKey]bool{},
@@ -166,6 +170,7 @@ func newScopedController(d Dependencies, autoSession bool) (*Controller, error) 
 		} else {
 			a := c.autoAnswers
 			a.mu.Lock()
+			a.pendingSystemGaps = c.pendingSystemGaps
 			owner := a.active.AutoSourceChatID
 			// The archive selected at startup is the default session.
 			// Adopt a legacy unlinked default without modifying the archive.

@@ -111,7 +111,13 @@ const answerSchema = z.object({
   reasoning: z.string(),
   elapsed_ms: revision,
 } satisfies Shape<chat.Answer>);
+export const gapSchema = z.object({
+  track: z.enum(["system", "mic"]),
+  from: z.iso.datetime(),
+  to: z.iso.datetime(),
+} satisfies Shape<questionbuilder.Gap>);
 export const questionSourceSchema = z.object({
+  gap: gapSchema.optional(),
   id: z.string().max(256),
   track: z.enum(["system", "mic"]),
   text: z.string().max(64000),
@@ -120,6 +126,7 @@ export const questionSourceSchema = z.object({
   seq: revision,
 } satisfies Shape<questionbuilder.Segment>);
 export const questionCardSchema = z.object({
+  gap: gapSchema.optional(),
   origin: z.enum(["automatic", "manual"]).optional(),
   refinement: z.boolean().optional(),
   id: z.string().max(256),
@@ -391,6 +398,7 @@ const audioSourceSchema = z.object({
   error: z.string().max(8192),
 } satisfies Shape<app.AudioSourceView>);
 const transcriptSegmentSchema = z.object({
+  gap: gapSchema.optional(),
   provider_label: z.string().max(1024).optional(),
   id: z.string().min(1).max(256),
   track: audioTrack,
