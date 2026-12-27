@@ -2,7 +2,8 @@
 
 - `Host` owns a locked OS thread, hidden top-level host window, message loop, tray, hotkeys and helper windows. Route commands through `Host`; workers/controller must not manipulate helper HWNDs directly.
 - Apply and verify `WDA_EXCLUDEFROMCAPTURE` before displaying helper windows; keep hidden on failure. The root Wails entrypoint coordinates main-window affinity/readiness.
-- Route viewer/log messages before the host handler. Closing a helper must not exit the application. Preserve Escape with child focus and release GDI/pixel resources on destroy.
+- Route viewer/log/recovery messages before the host handler. Closing a helper must not exit the application. Preserve Escape with child focus and release GDI/pixel resources on destroy.
+- `Startup` permits the first show only after both native preparation and renderer readiness. The 15 s timeout posts a separate protected helper to the host thread. Retry requires both signals again; a late first show, failed protection or shutdown disarms recovery. Never call Wails while holding the startup lock.
 - Preserve Explorer tray recovery, hotkey unregistering and an accessible exit path. Main-window close hides; explicit Exit shuts down through the controller.
 - The tray uses embedded transparent `trayicon.png`, independently of the EXE icon (`build/windows/icon.ico`). Its HICON is owned: remove the tray before destroying it on startup failure or shutdown; retain it across Explorer recovery. Wails does not regenerate an existing `icon.ico` when `build/appicon.png` changes, so update both application assets together.
 - Selector/viewer must remain usable above a pinned main window. Pin changes never reveal a hidden window. Use the shared theme path.

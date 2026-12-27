@@ -126,6 +126,15 @@ export const actions = {
   },
 };
 
+// Recovery may be the first UI to mount, before client.run is available.
+export const mainRecovery = {
+  ready: api.Ready,
+  exit: async () => {
+    await client.flushDraft();
+    await api.Exit();
+  },
+};
+
 // Renderer errors bypass client.run: reporting must neither lock actions nor show errors.
 export const reportMainError = createReporter((report) =>
   api.ReportRendererError(new app.RendererError({ source: "main", ...report })),

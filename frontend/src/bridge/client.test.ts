@@ -32,9 +32,21 @@ function setup() {
     audioSnapshot: async () => ({}),
     submitTranscript: async () => "op",
   } satisfies Transport;
-  return { client: new SolveoClient(api), listeners, submit, setDraft: api.setDraft };
+  return { client: new SolveoClient(api), api, listeners, submit, setDraft: api.setDraft };
 }
 describe("bridge lifecycle", () => {
+  it("requests the first show even when the initial snapshot is rejected", async () => {
+    const { client, api } = setup();
+    const show = vi.fn(async () => {});
+    api.ready = show;
+    api.snapshot = async () => {
+      throw new Error("Не удалось загрузить чат");
+    };
+    const off = client.connect();
+    await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
+    expect(client.getState().status).toBe("error");
+    off();
+  });
   it("sends live text for native intent and ignores duplicates", async () => {
     const { client, listeners, submit } = setup();
     const off = client.connect();

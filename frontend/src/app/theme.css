@@ -1242,46 +1242,37 @@ input[type="range"] {
 .error-banner > span {
   flex-basis: 100%;
 }
-.render-failure {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 12px;
-  padding: 24px;
-  color: var(--text);
-  background: var(--canvas);
-  font-size: 15px;
-}
-.render-failure h2 {
-  font-size: 18px;
-  margin: 0;
-}
-.render-failure p {
-  margin: 0;
-  color: var(--muted);
-  line-height: 1.6;
-}
 .boot-state {
   height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
+  text-align: center;
+  overflow: auto;
   gap: 12px;
-  padding: 24px;
+  padding: 16px;
   color: var(--text);
   background: var(--canvas);
   font-size: 15px;
 }
 .boot-state h1 {
-  font-size: 22px;
+  font-size: 19px;
+  margin: 0;
 }
 .boot-state p {
+  color: var(--muted);
+  margin: 0;
   max-width: 450px;
+  max-height: 40%;
+  overflow: auto;
   overflow-wrap: anywhere;
 }
-.boot-state .button {
+.boot-state .button-row {
+  flex-shrink: 0;
+  justify-content: center;
+}
+.boot-state .button:not(.primary) {
   border: 1px solid var(--line);
 }
 /* The window size stays fixed when the user changes UI scale. Measure the

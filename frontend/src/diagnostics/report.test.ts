@@ -2,6 +2,13 @@
 import { expect, it, vi } from "vite-plus/test";
 import { createReporter, installGlobalHandlers, type RendererErrorReport } from "./report";
 
+it("does not break recovery when logging fails before a promise is returned", () => {
+  const report = createReporter(() => {
+    throw new Error("bridge not mounted");
+  });
+  expect(() => report("render", new Error("first render"))).not.toThrow();
+});
+
 it("bounds report size and rate and survives a failing sink", async () => {
   const reports: RendererErrorReport[] = [];
   let now = 0;

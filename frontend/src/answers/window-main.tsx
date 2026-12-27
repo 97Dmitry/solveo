@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AnswersWindow } from "./AnswersWindow";
-import { reportAnswersError } from "../bridge/wails";
+import { answersWindow, reportAnswersError } from "../bridge/wails";
 import { RenderBoundary } from "../diagnostics/Boundary";
 import { installGlobalHandlers } from "../diagnostics/report";
 import "../app/theme.css";
@@ -12,7 +12,7 @@ if (!root) throw new Error("Missing answers window root");
 installGlobalHandlers(reportAnswersError);
 createRoot(root).render(
   <StrictMode>
-    <RenderBoundary report={reportAnswersError}>
+    <RenderBoundary report={reportAnswersError} ready={answersWindow.ready}>
       <AnswersWindow />
     </RenderBoundary>
   </StrictMode>,

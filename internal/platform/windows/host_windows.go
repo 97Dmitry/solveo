@@ -22,6 +22,7 @@ const wmHostCommand = 0x8008
 // Window is accessed exclusively from the locked native message-loop thread.
 type Window struct {
 	viewer                         *imageViewer
+	recovery                       recoveryWindow
 	logHwnd, logEdit, cancelButton uintptr
 	logText                        string
 	hwnd, icon                     uintptr
@@ -84,6 +85,9 @@ func (h *Host) Start(ctx context.Context, onEvent func(platform.Event)) error {
 			}
 			if m.msg == wmKeyDown && m.wparam == selectionEsc && w.viewer != nil && w.viewer.ownsControl(m.hwnd) {
 				procDestroyWindow.Call(w.viewer.hwnd)
+				continue
+			}
+			if w.recovery.handleKey(&m) {
 				continue
 			}
 			procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
@@ -240,6 +244,9 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		if w.logHwnd != 0 && w.logHwnd == hwnd {
 			return w.logProc(hwnd, msg, wp, lp)
 		}
+		if w.recovery.hwnd != 0 && w.recovery.hwnd == hwnd {
+			return w.recoveryProc(hwnd, msg, wp, lp)
+		}
 		if w.taskbarCreated != 0 && msg == w.taskbarCreated {
 			w.trayAdded = false
 			if err := w.addTrayIcon(); err != nil {
@@ -290,6 +297,9 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			}
 			if w.logHwnd != 0 {
 				procDestroyWindow.Call(w.logHwnd)
+			}
+			if w.recovery.hwnd != 0 {
+				procDestroyWindow.Call(w.recovery.hwnd)
 			}
 			procPostQuitMessage.Call(0)
 			return 0

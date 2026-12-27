@@ -17,9 +17,11 @@ import {
   onAudioInsert,
   loadAccount,
   loadModels,
+  mainRecovery,
   searchHistory,
   suspendHotkeys,
 } from "../bridge/wails";
+import { RecoveryScreen } from "../diagnostics/Boundary";
 import { ChatView } from "../chat/ChatView";
 import { AnswerReference } from "../chat/AnswerReference";
 import { Composer } from "../chat/Composer";
@@ -121,11 +123,11 @@ export default function App() {
     );
   if (state.status === "error")
     return (
-      <main className="boot-state">
-        <h1>Не удалось открыть чат</h1>
-        <p role="alert">{state.error}</p>
-        <Button onClick={() => location.reload()}>Повторить подключение</Button>
-      </main>
+      <RecoveryScreen
+        title="Не удалось открыть чат"
+        message={state.error}
+        exit={mainRecovery.exit}
+      />
     );
   const s = state.snapshot;
   const busy = state.working;

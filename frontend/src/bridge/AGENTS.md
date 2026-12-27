@@ -22,4 +22,5 @@
 
 - Detached audio uses AudioWindowApp through wails.ts, validated minimal View and sequential polling. Main onAudioInsert checks expiration, active chat and live editor eligibility, then acknowledges success/failure; never fall back to a stale Go draft.
 
-- `reportMainError`/`reportAudioError` (diagnostics/report.ts) send uncaught renderer errors to Go outside client.run: bounded (10 per 10 s, clipped message/stack), failures swallowed, never shown as UI errors. Both entry points install global handlers and wrap the root in `RenderBoundary` (react-error-boundary). `Snapshot.diagnostics` and `settings.diagnostics` are required wire fields.
+- All three entry points install global error handlers and wrap the root in `RenderBoundary`. Reporters (diagnostics/report.ts) bypass client.run: bounded (10 per 10 s, clipped message/stack), failures swallowed. `Snapshot.diagnostics` and `settings.diagnostics` are required wire fields.
+- The fallback must signal its own window's `ready` after mount: the normal renderer may never have connected. Keep main recovery exit available before any snapshot; flush the draft and use the same Go exit guard as normal operation.

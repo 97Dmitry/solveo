@@ -270,34 +270,41 @@ func runSession(flags config.Options, dir string, session *diagnostics.Session) 
 		return nil
 	}
 
-	var stateMu sync.Mutex
-	domReady, rendererReady := false, false
-	shown := false
-	var readyErr error
-	showWhenReady := func() error {
-		stateMu.Lock()
-		defer stateMu.Unlock()
-		if readyErr != nil {
-			return readyErr
+	startup := native.NewStartup(func() {
+		steps.done("first show")
+		window.mu.Lock()
+		window.ready = true
+		window.mu.Unlock()
+		window.SetAlwaysOnTop(controller.Snapshot().Settings.AlwaysOnTop)
+		window.Show()
+	}, func(open bool) {
+		if err := host.SetStartupRecovery(open); err != nil {
+			diagLog.Error("startup recovery unavailable", "error", err)
 		}
-		if domReady && rendererReady && !shown {
-			shown = true
-			steps.done("first show")
-			window.mu.Lock()
-			window.ready = true
-			window.mu.Unlock()
-			window.SetAlwaysOnTop(controller.Snapshot().Settings.AlwaysOnTop)
-			window.Show()
-		}
+	})
+	defer startup.Stop()
+	app.ready = func() error {
+		startup.RendererReady()
 		return nil
 	}
-	app.ready = func() error { stateMu.Lock(); rendererReady = true; stateMu.Unlock(); return showWhenReady() }
 	go func() {
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case ev := <-events:
+				if ev.Kind == "retry-startup" {
+					if startup.Retry() {
+						window.mu.Lock()
+						runtimeCtx := window.ctx
+						window.mu.Unlock()
+						wruntime.WindowReloadApp(runtimeCtx)
+					}
+					continue
+				}
+				if (ev.Kind == "show" || ev.Kind == "toggle") && startup.Reopen() {
+					continue
+				}
 				if ev.Kind == "exit" {
 					if err := app.exit(); err != nil {
 						controller.ReportError(err)
@@ -337,7 +344,12 @@ func runSession(flags config.Options, dir string, session *diagnostics.Session) 
 			http.ServeFile(w, r, p)
 		})},
 		Bind: []interface{}{app}, Windows: &windows.Options{ContentProtection: true, WindowClassName: "SolveoMain", WebviewUserDataPath: profile, Theme: theme},
-		OnStartup: func(ctx context.Context) { window.mu.Lock(); window.ctx = ctx; window.mu.Unlock() },
+		OnStartup: func(ctx context.Context) {
+			window.mu.Lock()
+			window.ctx = ctx
+			window.mu.Unlock()
+			startup.Start()
+		},
 		OnDomReady: func(ctx context.Context) {
 			window.mu.Lock()
 			window.ctx = ctx
@@ -350,11 +362,8 @@ func runSession(flags config.Options, dir string, session *diagnostics.Session) 
 				// Solveo lives in the tray: no taskbar button and no Alt+Tab entry.
 				err = native.TrayOnly(hwnd)
 			}
-			stateMu.Lock()
-			readyErr = err
-			domReady = err == nil
-			stateMu.Unlock()
 			if err != nil {
+				startup.Stop()
 				startupError(fmt.Errorf("initialize main window: %w", err))
 				wruntime.Quit(ctx)
 				return
@@ -362,7 +371,7 @@ func runSession(flags config.Options, dir string, session *diagnostics.Session) 
 			window.mu.Lock()
 			window.hwnd = hwnd
 			window.mu.Unlock()
-			_ = showWhenReady()
+			startup.Prepared()
 		},
 		OnBeforeClose: func(ctx context.Context) bool {
 			snap := controller.Snapshot()
@@ -377,6 +386,7 @@ func runSession(flags config.Options, dir string, session *diagnostics.Session) 
 		LogLevel:           logger.WARNING,
 		LogLevelProduction: logger.WARNING,
 		OnShutdown: func(context.Context) {
+			startup.Stop()
 			diagLog.Info("shutdown")
 			answersUI.Close()
 			audioUI.Close()

@@ -70,7 +70,7 @@ func (h *Host) SetTheme(dark bool) error {
 	return h.post(func() {
 		w := h.window
 		w.dark = dark
-		for _, hwnd := range []uintptr{w.logHwnd} {
+		for _, hwnd := range []uintptr{w.logHwnd, w.recovery.hwnd} {
 			if hwnd != 0 {
 				setTitleBarTheme(hwnd, dark)
 				procRedrawWindow.Call(hwnd, 0, 0, 0x185)
