@@ -169,6 +169,7 @@ export namespace app {
 	    device: string;
 	    active: boolean;
 	    error: string;
+	    lag_seconds?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new AudioSourceView(source);
@@ -180,6 +181,7 @@ export namespace app {
 	        this.device = source["device"];
 	        this.active = source["active"];
 	        this.error = source["error"];
+	        this.lag_seconds = source["lag_seconds"];
 	    }
 	}
 	export class AudioView {

@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -183,6 +184,45 @@ class TrackTest(unittest.TestCase):
         self.assertFalse(self.track.has_final())
         self.track.finish_job(job, self.track.run_job(job))
         self.assertFalse(self.track.busy)
+
+    def test_slow_final_cannot_accumulate_unbounded_audio(self):
+        phrase = np.concatenate([speech(63), silence(1)])  # 2.048 s
+        self.track.feed(phrase)
+        stuck = self.track.take_job()
+        self.assertEqual(stuck.kind, "final")
+        # This includes the running job, queued finals and the next open phrase.
+        for _ in range(13):
+            self.track.feed(phrase)
+        with self.assertRaises(engine.BacklogFull):
+            self.track.feed(phrase)
+        self.assertLessEqual(self.track.buffered_samples, 30 * 16000)
+        self.assertGreater(self.track.buffered_samples, 29 * 16000)
+
+    def test_coalescing_steps_do_not_double_count_pending_audio(self):
+        self.track.feed(speech(40))
+        job = self.track.take_job()
+        self.track.feed(np.concatenate([speech(10), silence(1)]))
+        self.track.finish_job(job, self.track.run_job(job))
+        self.assertEqual(self.track.buffered_samples, 51 * WINDOW)
+        drain(self.track)
+        self.assertEqual(self.track.buffered_samples, 0)
+
+    def test_lag_follows_oldest_ready_or_running_job_until_completion(self):
+        with patch.object(engine, "monotonic", return_value=100.0) as clock:
+            self.track.feed(speech(4))
+            clock.return_value = 120.0
+            self.assertEqual(self.track.lag_seconds(), 0)  # not ready for a step yet
+            self.track.feed(speech(36))
+            clock.return_value = 123.5
+            job = self.track.take_job()
+            self.assertEqual(self.track.lag_seconds(), 3)
+            self.track.feed(silence(1))
+            clock.return_value = 128.0
+            self.assertEqual(self.track.lag_seconds(), 8)
+            self.track.finish_job(job, self.track.run_job(job))
+            self.assertEqual(self.track.lag_seconds(), 4)
+            drain(self.track)
+            self.assertEqual(self.track.lag_seconds(), 0)
 
     def test_update_json_shape(self):
         update = engine.Update("st", "st:1", 3, "partial", 10, 20, "t")

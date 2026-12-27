@@ -55,11 +55,41 @@ func (c *Controller) noteAudioGap(stream string, start, end time.Time) {
 	if t == nil || t.pending == nil {
 		return
 	}
-	owner := t.pending[t.speaking]
+	c.markAudioGapLocked(t, t.speaking, start, end)
+}
+
+// A failed inference queue can contain several unfinished phrases, including
+// one bound to a previous chat. A failed flush without pending speech does
+// not imply data loss; a decoder reporting dropped frames explicitly does.
+func (c *Controller) noteLostBacklog(stream string, framesLost bool) {
+	a := &c.audio
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	t := a.tracks[stream]
+	if t == nil || t.pending == nil {
+		return
+	}
+	now := c.deps.Now()
+	if len(t.pending) == 0 && framesLost {
+		c.markAudioGapLocked(t, "", now, now)
+		return
+	}
+	for id := range t.pending {
+		start, err := time.Parse(time.RFC3339Nano, a.history.started[id])
+		if err != nil || start.After(now) {
+			start = now
+		}
+		c.markAudioGapLocked(t, id, start, now)
+	}
+}
+
+func (c *Controller) markAudioGapLocked(t *audioTrack, id string, start, end time.Time) {
+	a := &c.audio
+	owner := t.pending[id]
 	if owner == "" {
 		owner = a.history.chatID
 	}
-	n := t.gaps[t.speaking]
+	n := t.gaps[id]
 	if n != nil && n.chatID == owner {
 		n.gap.To = historyTime(end)
 		return
@@ -67,7 +97,7 @@ func (c *Controller) noteAudioGap(stream string, start, end time.Time) {
 	if t.name == "system" && (n == nil || n.reported) {
 		c.pendingSystemGaps.Add(1)
 	}
-	t.gaps[t.speaking] = &gapNotice{
+	t.gaps[id] = &gapNotice{
 		chatID: owner,
 		gap:    questionbuilder.Gap{Track: t.name, From: historyTime(start), To: historyTime(end)},
 	}

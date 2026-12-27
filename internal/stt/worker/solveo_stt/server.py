@@ -20,7 +20,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from . import qwen
-from .engine import SAMPLE_RATE, Track
+from .engine import MAX_BUFFERED, SAMPLE_RATE, BacklogFull, Track
 
 MAX_MESSAGE = 64 * 1024
 MODEL_ID = "Qwen/Qwen3-ASR-1.7B"
@@ -41,9 +41,11 @@ def pick_next(entries, last: int):
 
 
 class _Stream:
-    def __init__(self, ws, track: Track):
+    def __init__(self, ws, streams, track: Track):
         self.ws = ws
+        self.streams = streams
         self.track = track
+        self.lag = 0
         self.seq = 0
         self.rate = 0
         self.channels = 0
@@ -76,7 +78,7 @@ class Server:
 
     async def start(self, host: str, port: int) -> int:
         self._server = await serve(self._session, host, port, process_request=self._process_request, max_size=MAX_MESSAGE)
-        self._tasks = [asyncio.create_task(t) for t in (self._load(), self._schedule(), self._lease())]
+        self._tasks = [asyncio.create_task(t) for t in (self._load(), self._schedule(), self._backlog(), self._lease())]
         return self._server.sockets[0].getsockname()[1]
 
     async def stop(self) -> None:
@@ -129,6 +131,7 @@ class Server:
         finally:
             for entry in streams.values():
                 self._drop(entry)
+            streams.clear()
             self._sessions -= 1
             if self._sessions == 0:
                 self._idle_since = time.monotonic()
@@ -143,11 +146,14 @@ class Server:
         except ConnectionClosed:
             pass
 
-    async def _fail(self, ws, streams, stream_id: str, message: str) -> None:
+    async def _fail(self, ws, streams, stream_id: str, message: str, *, audio_lost=False) -> None:
         entry = streams.pop(stream_id, None)
         if entry:
             self._drop(entry)
-        await self._send(ws, {"type": "error", "stream_id": stream_id, "message": message})
+        await self._send(ws, {"type": "error", "stream_id": stream_id, "message": message, "audio_lost": audio_lost})
+        if entry:
+            for request_id in entry.flushes:
+                await self._send(ws, {"type": "error", "stream_id": stream_id, "request_id": request_id, "message": message})
 
     async def _control(self, ws, streams, msg: dict) -> None:
         kind, sid = msg.get("type"), str(msg.get("stream_id", ""))
@@ -160,13 +166,16 @@ class Server:
                 partial_context = qwen.build_context(phrases, pronunciations=False)
             except ValueError as e:
                 return await self._send(ws, {"type": "error", "stream_id": sid, "message": str(e)})
-            entry = _Stream(ws, Track(sid, context, self.model, self._make_vad(), partial_context=partial_context))
+            entry = _Stream(ws, streams, Track(sid, context, self.model, self._make_vad(), partial_context=partial_context))
             streams[sid] = entry
             self._entries.append(entry)
             return await self._send(ws, {"type": "opened", "stream_id": sid})
         entry = streams.get(sid)
         if entry is None:
-            return await self._send(ws, {"type": "error", "stream_id": sid, "message": "поток не открыт"})
+            if kind == "close":
+                return
+            return await self._send(ws, {"type": "error", "stream_id": sid, "request_id": msg.get("request_id", ""),
+                                         "message": "поток не открыт"})
         if kind == "flush":
             entry.track.flush()
             entry.flushes.append(str(msg.get("request_id", "")))
@@ -182,24 +191,47 @@ class Server:
         sid = str(header.get("stream_id", ""))
         entry = streams.get(sid)
         if entry is None:
-            return await self._send(ws, {"type": "error", "stream_id": sid, "message": "поток не открыт"})
+            return  # already queued frames after a terminal error must not obscure the cause
         seq, rate, channels = int(header["seq"]), int(header["rate"]), int(header["channels"])
         if seq != entry.seq + 1:
-            return await self._fail(ws, streams, sid, f"пропуск в последовательности кадров: {entry.seq + 1} вместо {seq}")
+            return await self._fail(ws, streams, sid, f"пропуск в последовательности кадров: {entry.seq + 1} вместо {seq}", audio_lost=True)
         if not 8000 <= rate <= 192000 or not 1 <= channels <= 8 or (entry.rate and (rate, channels) != (entry.rate, entry.channels)):
-            return await self._fail(ws, streams, sid, "неподдерживаемый или изменившийся формат звука")
+            return await self._fail(ws, streams, sid, "неподдерживаемый или изменившийся формат звука", audio_lost=True)
         data = np.frombuffer(message[4 + size :], dtype="<f4")
         if data.shape[0] % channels:
-            return await self._fail(ws, streams, sid, "неполный кадр звука")
+            return await self._fail(ws, streams, sid, "неполный кадр звука", audio_lost=True)
         entry.seq, entry.rate, entry.channels = seq, rate, channels
         mono = data.reshape(-1, channels).mean(axis=1, dtype=np.float32)
         if rate != SAMPLE_RATE:
             if entry.resampler is None:
                 entry.resampler = soxr.ResampleStream(rate, SAMPLE_RATE, 1, dtype="float32", quality="HQ")
             mono = entry.resampler.resample_chunk(mono)
-        for update in entry.track.feed(mono):
+        try:
+            updates = entry.track.feed(mono)
+        except BacklogFull:
+            return await self._fail(ws, streams, sid, f"Пропуск звука (лимит {MAX_BUFFERED // SAMPLE_RATE} с). "
+                                    "Перезапустите прослушивание.", audio_lost=True)
+        for update in updates:
             await self._send(ws, update.to_json())
         self._wake.set()
+
+    async def _report_lag(self, entry: _Stream) -> None:
+        seconds = entry.track.lag_seconds()
+        lag = seconds if seconds >= 2 else 0
+        if entry.lag != lag:
+            entry.lag = lag
+            await self._send(entry.ws, {"type": "backlog", "stream_id": entry.track.stream_id, "lag_seconds": lag})
+
+    async def _backlog(self) -> None:
+        # Remain responsive even during a long model call and with no new frames.
+        while True:
+            await asyncio.sleep(1)
+            await self._report_active_lag()
+
+    async def _report_active_lag(self) -> None:
+        for entry in list(self._entries):
+            if entry in self._entries:
+                await self._report_lag(entry)
 
     async def _check_flush(self, entry: _Stream) -> None:
         if entry.flushes and not entry.track.busy and not entry.track.has_work():
@@ -208,26 +240,31 @@ class Server:
             entry.flushes = []
 
     async def _schedule(self) -> None:
-        loop = asyncio.get_running_loop()
         last = -1
         while True:
             await self._wake.wait()
             self._wake.clear()
             while (i := pick_next(self._entries, last)) is not None:
-                last, entry = i, self._entries[i]
-                job = entry.track.take_job()
-                try:
-                    result = await loop.run_in_executor(self._executor, entry.track.run_job, job)
-                except Exception as e:  # a failed decode ends this stream, not the session
-                    entry.track.finish_job(job, ("", True))
-                    self._drop(entry)
-                    await self._send(entry.ws, {"type": "error", "stream_id": entry.track.stream_id, "message": f"ошибка распознавания: {e}"})
-                    continue
-                updates = entry.track.finish_job(job, result)
-                if entry in self._entries:
-                    for update in updates:
-                        await self._send(entry.ws, update.to_json())
-                    await self._check_flush(entry)
+                last = i
+                await self._decode(self._entries[i])
+
+    async def _decode(self, entry: _Stream) -> None:
+        # Keep PCM and decoded text out of the scheduler frame while it waits
+        # for the next utterance, which may never come.
+        job = entry.track.take_job()
+        try:
+            result = await asyncio.get_running_loop().run_in_executor(self._executor, entry.track.run_job, job)
+        except Exception:  # decoder errors can include fragments of private input
+            if entry in self._entries:
+                await self._fail(entry.ws, entry.streams, entry.track.stream_id,
+                                 "Ошибка распознавания. Перезапустите прослушивание.", audio_lost=True)
+            return
+        if entry not in self._entries:
+            return
+        for update in entry.track.finish_job(job, result):
+            await self._send(entry.ws, update.to_json())
+        await self._report_lag(entry)
+        await self._check_flush(entry)
 
     async def _lease(self) -> None:
         while True:

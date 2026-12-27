@@ -229,6 +229,36 @@ func TestStreamErrorIsDelivered(t *testing.T) {
 	}
 }
 
+func TestWorkerBacklogAndFlushFailure(t *testing.T) {
+	addr := fakeWorker(t, true, func(ctx context.Context, c *websocket.Conn) {
+		m := readJSON(ctx, c)
+		for _, seconds := range []int{-1, 7, 0} {
+			writeJSON(ctx, c, map[string]any{"type": "backlog", "stream_id": "a", "lag_seconds": seconds})
+		}
+		writeJSON(ctx, c, map[string]any{"type": "error", "stream_id": "a", "message": "overflow", "audio_lost": true})
+		writeJSON(ctx, c, map[string]any{"type": "error", "stream_id": "a", "message": "overflow", "request_id": m["request_id"]})
+		writeJSON(ctx, c, map[string]any{"type": "update", "stream_id": "b", "kind": "started"})
+		<-ctx.Done()
+	})
+	s := dial(t, addr)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.Flush(ctx, "a"); err == nil || err.Error() != "overflow" {
+		t.Fatal("terminal error did not release its flush waiter", err)
+	}
+	for _, seconds := range []int{7, 0} {
+		if got := <-s.Events(); got != (Backlog{StreamID: "a", LagSeconds: seconds}) {
+			t.Fatal("backlog", got)
+		}
+	}
+	if got := <-s.Events(); got != (StreamError{StreamID: "a", Message: "overflow", AudioLost: true}) {
+		t.Fatal(got)
+	}
+	if next, ok := (<-s.Events()).(Update); !ok || next.StreamID != "b" {
+		t.Fatal("duplicate terminal error or stalled session", next)
+	}
+}
+
 func TestServerCloseDeliversErrorThenCloses(t *testing.T) {
 	addr := fakeWorker(t, true, func(ctx context.Context, c *websocket.Conn) {
 		_ = c.Close(websocket.StatusInternalError, "model crashed")

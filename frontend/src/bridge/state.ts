@@ -396,6 +396,7 @@ const audioSourceSchema = z.object({
   device: z.string().max(1024),
   active: z.boolean(),
   error: z.string().max(8192),
+  lag_seconds: z.number().int().nonnegative().optional(),
 } satisfies Shape<app.AudioSourceView>);
 const transcriptSegmentSchema = z.object({
   gap: gapSchema.optional(),

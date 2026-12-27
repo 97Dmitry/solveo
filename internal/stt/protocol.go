@@ -24,10 +24,18 @@ type Update struct {
 	Text        string `json:"text"`
 }
 
+// Backlog measures the age of the oldest pending or running inference.
+// Zero clears the warning; a delay alone does not imply lost audio.
+type Backlog struct {
+	StreamID   string
+	LagSeconds int
+}
+
 // StreamError ends one stream; the session stays usable.
 type StreamError struct {
-	StreamID string
-	Message  string
+	StreamID  string
+	Message   string
+	AudioLost bool
 }
 
 const (
@@ -42,6 +50,8 @@ type serverMessage struct {
 	StreamID    string `json:"stream_id"`
 	RequestID   string `json:"request_id"`
 	Message     string `json:"message"`
+	LagSeconds  int    `json:"lag_seconds"`
+	AudioLost   bool   `json:"audio_lost"`
 	UtteranceID string `json:"utterance_id"`
 	Revision    int    `json:"revision"`
 	Kind        string `json:"kind"`

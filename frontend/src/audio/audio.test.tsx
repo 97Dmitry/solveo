@@ -394,6 +394,27 @@ it("never carries an unsaved key to a different provider", async () => {
   expect(a.setKey).not.toHaveBeenCalled();
 });
 
+it("reports lag per live source and clears the warning after recovery", () => {
+  const view = (lag: number) => (
+    <AudioAlerts
+      audio={audio({
+        sources: [
+          { track: "system", device: "System", active: true, error: "", lag_seconds: lag },
+          { track: "mic", device: "Mic", active: false, error: "Обрыв", lag_seconds: 10 },
+        ],
+      })}
+      window=""
+    />
+  );
+  const panel = render(view(7));
+  expect(screen.getByText(/Собеседник: распознавание отстаёт/).textContent).toBe(
+    "Собеседник: распознавание отстаёт на 7 с",
+  );
+  expect(screen.getByRole("alert").textContent).toBe("Микрофон: Обрыв");
+  panel.rerender(view(0));
+  expect(screen.queryByText(/отстаёт/)).toBeNull();
+});
+
 it("keeps stop and current failures outside the settings section", () => {
   renderPanel(
     audio({

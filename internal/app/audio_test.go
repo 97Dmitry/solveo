@@ -418,6 +418,79 @@ func TestWorkerLossStopsListening(t *testing.T) {
 	waitIdle(t, h.c)
 }
 
+func TestBacklogRecoversOrStopsOnlyTheAffectedSource(t *testing.T) {
+	h := setupAudio(t)
+	h.listen(t)
+	system, mic := h.session.stream("system"), h.session.stream("mic")
+	installReadyQuestion(t, h.c)
+	h.session.events <- stt.Backlog{StreamID: system, LagSeconds: 7}
+	h.session.events <- stt.Backlog{StreamID: mic, LagSeconds: 5}
+	v := waitAudio(t, h.c, "lag", func(v AudioView) bool { return v.Sources[1].LagSeconds == 5 })
+	if v.Sources[0].LagSeconds != 7 || v.Error != "" || !h.c.QuestionSnapshot().CanSend {
+		t.Fatal("temporary lag treated as lost audio", v)
+	}
+	h.session.events <- stt.Backlog{StreamID: mic}
+	h.update("system", stt.KindPartial, 1, 1, "первая")
+	h.update("system", stt.KindPartial, 2, 1, "вторая")
+	h.session.events <- stt.StreamError{StreamID: system, Message: "Лимит 30 с", AudioLost: true}
+	h.session.events <- stt.Backlog{StreamID: system, LagSeconds: 8}
+	h.update("mic", stt.KindFinal, 1, 1, "ответ")
+	v = waitAudio(t, h.c, "other stream", func(v AudioView) bool { return len(v.Segments) == 3 })
+	if !v.Listening || !v.Sources[1].Active || v.Sources[0].Active || v.Sources[0].Error != "Лимит 30 с" ||
+		v.Sources[0].LagSeconds != 0 || v.Sources[1].LagSeconds != 0 {
+		t.Fatal("wrong sources after overflow", v.Sources)
+	}
+	for _, s := range v.Segments[:2] {
+		if !s.Incomplete || s.Final || s.Gap.Track != "system" {
+			t.Fatal("queued partial lost its warning", s)
+		}
+	}
+	if q := h.c.QuestionSnapshot(); q.CanSend || q.Gap.Track != "system" {
+		t.Fatal("affected question did not require review", q)
+	}
+	if err := h.c.StopListening(); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); {
+		h.session.mu.Lock()
+		flushed, closed := slices.Clone(h.session.flushed), slices.Clone(h.session.closedSt)
+		h.session.mu.Unlock()
+		if slices.Contains(closed, mic) && slices.Contains(closed, system) {
+			if len(closed) != 2 {
+				t.Fatal("stream closed twice", closed)
+			}
+			if !slices.Equal(flushed, []string{mic}) {
+				t.Fatal("attempted to flush a failed stream", flushed)
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("failed stream or microphone did not close")
+}
+
+func TestStoppedSourcesRetireEvenWithoutExplicitStop(t *testing.T) {
+	h := setupAudio(t)
+	h.listen(t)
+	system, mic := h.session.stream("system"), h.session.stream("mic")
+	h.c.audioCaptureFailed(mic)(errors.New("устройство отключено"))
+	h.session.events <- stt.StreamError{StreamID: system, Message: "Лимит 30 с", AudioLost: true}
+	waitAudio(t, h.c, "no remaining sources", func(v AudioView) bool { return !v.Listening })
+	for end := time.Now().Add(time.Second); time.Now().Before(end); {
+		h.session.mu.Lock()
+		closed, flushed := slices.Clone(h.session.closedSt), slices.Clone(h.session.flushed)
+		h.session.mu.Unlock()
+		if slices.Contains(closed, system) && slices.Contains(closed, mic) {
+			if len(closed) != 2 || len(flushed) != 0 {
+				t.Fatal("unexpected cleanup", closed, flushed)
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("failed streams stayed open without StopListening")
+}
+
 func TestBackpressureMarksGap(t *testing.T) {
 	h := setupAudio(t)
 	h.listen(t)
@@ -644,6 +717,9 @@ func TestProviderStatusAndLabelsReachTheView(t *testing.T) {
 func TestStopListeningReportsFlushFailureAndClosesStreams(t *testing.T) {
 	h := setupAudio(t)
 	h.listen(t)
+	installReadyQuestion(t, h.c)
+	h.update("system", stt.KindPartial, 1, 1, "дополнение")
+	waitAudio(t, h.c, "pending question", func(v AudioView) bool { return len(v.Segments) == 1 })
 	h.session.mu.Lock()
 	h.session.flushErr = errors.New("Финальный ответ не получен")
 	h.session.mu.Unlock()
@@ -659,6 +735,9 @@ func TestStopListeningReportsFlushFailureAndClosesStreams(t *testing.T) {
 		count := len(h.session.closedSt)
 		h.session.mu.Unlock()
 		if count == 2 {
+			if q := h.c.QuestionSnapshot(); q.CanSend || q.Gap.Track != "system" {
+				t.Fatal("a failed flush released an unverified question", q)
+			}
 			return
 		}
 		time.Sleep(time.Millisecond)

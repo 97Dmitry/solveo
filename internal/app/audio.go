@@ -52,10 +52,11 @@ type AudioProviderOption struct {
 }
 
 type AudioSourceView struct {
-	Track  string `json:"track"`
-	Device string `json:"device"`
-	Active bool   `json:"active"`
-	Error  string `json:"error"`
+	Track      string `json:"track"`
+	Device     string `json:"device"`
+	Active     bool   `json:"active"`
+	Error      string `json:"error"`
+	LagSeconds int    `json:"lag_seconds,omitempty"`
 }
 
 // TranscriptSegment is one utterance; its ID is the worker's utterance ID.
@@ -116,9 +117,10 @@ const (
 )
 
 type audioSource struct {
-	view   AudioSourceView
-	stream string
-	stop   func()
+	view     AudioSourceView
+	stream   string
+	stop     func()
+	retiring <-chan struct{} // failure cleanup completes before the next capture starts
 }
 
 type audioState struct {
@@ -186,7 +188,7 @@ func (c *Controller) audioViewLocked() AudioView {
 	}
 	for _, s := range a.sources {
 		v.Sources = append(v.Sources, s.view)
-		if t := a.tracks[s.stream]; t != nil && t.hasGap(a.history.chatID) {
+		if t := a.tracks[s.stream]; t != nil && s.view.Error == "" && t.hasGap(a.history.chatID) {
 			v.Error = strings.TrimSpace(v.Error + "\n" + gapMessage + " (" + sourceName(t.name) + ")")
 		}
 	}
@@ -553,6 +555,8 @@ func (c *Controller) pumpAudio(session stt.SessionAPI) {
 			switch ev := ev.(type) {
 			case stt.Update:
 				c.applyAudioUpdate(ev)
+			case stt.Backlog:
+				c.audioBacklog(ev)
 			case stt.StreamError:
 				c.audioStreamFailed(ev)
 			case error:
@@ -610,15 +614,35 @@ func (a *audioState) stopSourcesLocked() []func() {
 			stops = append(stops, s.stop)
 			s.stop = nil
 		}
-		s.view.Active = false
+		s.view.Active, s.view.LagSeconds = false, 0
 	}
 	return stops
 }
 
+func (c *Controller) audioBacklog(e stt.Backlog) {
+	a := &c.audio
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, s := range a.sources {
+		if s.stream == e.StreamID && s.view.Active && s.view.LagSeconds != e.LagSeconds {
+			s.view.LagSeconds = e.LagSeconds
+			c.audioChangedLocked()
+			return
+		}
+	}
+}
+
 func (c *Controller) audioStreamFailed(e stt.StreamError) {
+	if e.AudioLost {
+		c.noteLostBacklog(e.StreamID, true)
+	}
 	if release := c.pinAudioHistoryStream(e.StreamID); release != nil {
 		defer release()
 	}
+	c.failAudioSource(e)
+}
+
+func (c *Controller) failAudioSource(e stt.StreamError) {
 	a := &c.audio
 	a.mu.Lock()
 	if _, opening := a.opening[e.StreamID]; opening {
@@ -627,13 +651,22 @@ func (c *Controller) audioStreamFailed(e stt.StreamError) {
 		return
 	}
 	c.recordAudioErrorLocked(e.StreamID, e.Message)
+	session := a.session
 	var stop func()
+	var retired chan struct{}
 	active, systemFailed := false, false
 	for _, s := range a.sources {
 		if s.stream == e.StreamID {
-			systemFailed = s.view.Active && s.view.Track == "system"
-			stop, s.stop = s.stop, nil
-			s.view.Active, s.view.Error = false, uiText(e.Message)
+			if s.view.Active {
+				systemFailed = s.view.Track == "system"
+				stop, s.stop = s.stop, nil
+				retired = make(chan struct{})
+				s.retiring = retired
+			} else if s.view.Error != "" {
+				// A flush acknowledgement can arrive after the terminal error.
+				continue
+			}
+			s.view.Active, s.view.Error, s.view.LagSeconds = false, uiText(e.Message), 0
 		}
 		active = active || s.view.Active
 	}
@@ -649,9 +682,29 @@ func (c *Controller) audioStreamFailed(e stt.StreamError) {
 		c.automaticAudioLost(e.Message)
 	}
 	c.endSpeechStream(e.StreamID)
-	if stop != nil {
-		stop()
+	if retired == nil {
+		return // explicit stop owns flush/close, or the source already failed
 	}
+	// A capture failure is reported on the WASAPI thread. Never join it
+	// from its own callback or wait for provider I/O in the event pump.
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		close(retired) // controller cancellation already stops all captures
+		return
+	}
+	c.workers.Add(1)
+	c.mu.Unlock()
+	go func() {
+		defer c.workers.Done()
+		defer close(retired)
+		if stop != nil {
+			stop()
+		}
+		if session != nil {
+			_ = session.CloseStream(e.StreamID)
+		}
+	}()
 }
 
 // StopAudioModel stops the container; listening must be stopped first.
@@ -726,26 +779,18 @@ func (c *Controller) startListening(startCtx context.Context, requireSystem bool
 		return nil
 	}
 	session := a.session
-	var retiredStream string
-	var retiredCapture func()
-	if retrySystem {
-		for _, source := range a.sources {
-			if source.view.Track == "system" {
-				retiredStream, retiredCapture = source.stream, source.stop
-				source.stop = nil
-				break
-			}
+	var retiring []<-chan struct{}
+	for _, source := range a.sources {
+		if source.retiring != nil {
+			retiring = append(retiring, source.retiring)
 		}
 	}
 	a.busy, a.err = audioBusyOpening, ""
 	a.opening = map[string]string{}
 	c.audioChangedLocked()
 	a.mu.Unlock()
-	if retiredCapture != nil {
-		retiredCapture()
-	}
-	if retiredStream != "" {
-		_ = session.CloseStream(retiredStream)
+	for _, retired := range retiring {
+		<-retired
 	}
 
 	c.mu.Lock()
@@ -916,34 +961,7 @@ func (c *Controller) audioSink(session stt.SessionAPI, stream string) func(audio
 
 func (c *Controller) audioCaptureFailed(stream string) func(error) {
 	return func(err error) {
-		a := &c.audio
-		a.mu.Lock()
-		if _, opening := a.opening[stream]; opening {
-			a.opening[stream] = uiText(err.Error())
-			a.mu.Unlock()
-			return
-		}
-		c.recordAudioErrorLocked(stream, err.Error())
-		active, systemFailed := false, false
-		for _, s := range a.sources {
-			if s.stream == stream {
-				systemFailed = s.view.Active && s.view.Track == "system"
-				s.view.Active, s.view.Error = false, uiText(err.Error())
-			}
-			active = active || s.view.Active
-		}
-		if !active {
-			a.listening = false
-			if a.history.streams[stream] == a.history.current {
-				c.endAudioHistoryLocked()
-			}
-		}
-		c.audioChangedLocked()
-		a.mu.Unlock()
-		if systemFailed {
-			c.automaticAudioLost(err.Error())
-		}
-		c.endSpeechStream(stream)
+		c.failAudioSource(stt.StreamError{StreamID: stream, Message: err.Error()})
 	}
 }
 
@@ -957,7 +975,9 @@ func (c *Controller) StopListening() error {
 	session := a.session
 	streams := make([]string, 0, len(a.sources))
 	for _, s := range a.sources {
-		streams = append(streams, s.stream)
+		if s.view.Active {
+			streams = append(streams, s.stream)
+		}
 	}
 	stops := a.stopSourcesLocked()
 	wasListening := a.listening
@@ -989,6 +1009,8 @@ func (c *Controller) StopListening() error {
 			err := session.Flush(flushCtx, stream)
 			cancel()
 			if err != nil && ctx.Err() == nil {
+				// Flush can return before the pump processes the terminal event.
+				c.noteLostBacklog(stream, false)
 				c.audioStreamFailed(stt.StreamError{StreamID: stream, Message: "Не удалось завершить распознавание: " + err.Error()})
 			}
 			_ = session.CloseStream(stream)
