@@ -425,7 +425,7 @@ func TestNonFatalErrorKeepsStream(t *testing.T) {
 	}
 }
 
-func TestUnfinishedUtteranceIsFinalizedWhenTheStreamEnds(t *testing.T) {
+func TestDisconnectLeavesUnverifiedSpeechPartial(t *testing.T) {
 	f := newFakeXAI(t, func(ctx context.Context, c *websocket.Conn) {
 		readUntil(ctx, c, func(typ websocket.MessageType, _ []byte) bool { return typ == websocket.MessageBinary })
 		send(ctx, c, partial("Почему context", true, false))
@@ -434,18 +434,23 @@ func TestUnfinishedUtteranceIsFinalizedWhenTheStreamEnds(t *testing.T) {
 	s := start(t, provider(f, key))
 	_ = s.Open(context.Background(), "a", "system", nil)
 	_ = s.Push("a", 16000, 1, make([]float32, 1600))
-	var final string
-	for final == "" {
-		ev := next(t, s)
-		if u, ok := ev.(stt.Update); ok && u.Kind == stt.KindFinal {
-			final = u.Text
-		}
-		if _, ok := ev.(stt.StreamError); ok && final == "" {
-			t.Fatal("stream error arrived before the pending phrase was finalized")
-		}
+	got := updates(t, s, 3)
+	if got[2].Kind != stt.KindPartial || got[2].Text != "Почему context не остановил" {
+		t.Fatalf("interim lost: %+v", got)
 	}
-	if final != "Почему context не остановил" {
-		t.Fatalf("final %q", final)
+	if e, ok := next(t, s).(stt.StreamError); !ok || e.StreamID != "a" {
+		t.Fatal("expected stream failure without a synthetic final")
+	}
+}
+
+func TestTranscriptDoneDoesNotConfirmAnInterimTail(t *testing.T) {
+	for _, speechFinal := range []bool{false, true} {
+		a := &assembler{stream: "a"}
+		a.apply(xaiEvent{Text: "Почему", IsFinal: true})
+		got := a.apply(xaiEvent{Text: "context", SpeechFinal: speechFinal})
+		if len(got) != 1 || got[0].Kind != stt.KindPartial || len(a.finish()) != 0 {
+			t.Errorf("unverified tail was finalized (speech_final=%v): %+v", speechFinal, got)
+		}
 	}
 }
 
@@ -456,7 +461,7 @@ func TestTranscriptDoneFinalizesPending(t *testing.T) {
 		readUntil(ctx, c, func(typ websocket.MessageType, data []byte) bool {
 			return typ == websocket.MessageText && strings.Contains(string(data), "audio.done")
 		})
-		send(ctx, c, map[string]any{"type": "transcript.done", "text": "последняя фраза", "duration": 1.2})
+		send(ctx, c, map[string]any{"type": "transcript.done", "text": "первая фраза и последняя фраза", "duration": 1.2})
 	})
 	s := start(t, provider(f, key))
 	_ = s.Open(context.Background(), "a", "system", nil)
@@ -493,7 +498,7 @@ func TestHandshakeErrorsShowStatusAndReason(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(`{"error":"rate limit exceeded for team"}`))
+		_, _ = w.Write([]byte(`{"error":"rate limit exceeded for team ` + key + `"}`))
 	}))
 	defer srv.Close()
 	p := New(keys(key))
@@ -511,7 +516,7 @@ func TestErrorInsteadOfSessionStartIsShown(t *testing.T) {
 			return
 		}
 		if r.URL.Query().Get("sample_rate") == "22050" {
-			send(r.Context(), c, map[string]any{"type": "error", "message": "unsupported sample rate"})
+			send(r.Context(), c, map[string]any{"type": "error", "message": "unsupported sample rate for " + key})
 		} else {
 			send(r.Context(), c, map[string]any{"type": "transcript.created"})
 		}
@@ -524,7 +529,7 @@ func TestErrorInsteadOfSessionStartIsShown(t *testing.T) {
 	_ = s.Open(context.Background(), "a", "system", nil)
 	_ = s.Push("a", 22050, 1, make([]float32, 100))
 	ev := next(t, s)
-	if e, ok := ev.(stt.StreamError); !ok || !strings.Contains(e.Message, "unsupported sample rate") {
+	if e, ok := ev.(stt.StreamError); !ok || !strings.Contains(e.Message, "unsupported sample rate") || strings.Contains(e.Message, key) {
 		t.Fatalf("event %#v", ev)
 	}
 }
