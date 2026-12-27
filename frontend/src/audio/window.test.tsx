@@ -49,11 +49,72 @@ it("shows the target chat and sends selected final IDs with that target", async 
   await waitFor(() =>
     expect(api.execute).toHaveBeenCalledWith({ name: "send", ids: ["seg"], chat_id: "chat" }),
   );
-  await userEvent.click(screen.getByRole("button", { name: "Новые реплики (1)" }));
+  await userEvent.click(screen.getByRole("button", { name: "Отправить новые реплики (1)" }));
   await waitFor(() =>
     expect(api.execute).toHaveBeenCalledWith({ name: "sendUnsent", chat_id: "chat" }),
   );
   expect(api.ready).toHaveBeenCalled();
+});
+
+it("keeps failed sends in the same chat but drops selection when the target changes", async () => {
+  const state = {
+    question: questionFixture(),
+    audio: {
+      ...audioFixture(),
+      model: "ready",
+      segments: [
+        {
+          id: "seg",
+          track: "system",
+          started_at: "2026-10-23T10:00:00Z",
+          text: "Вопрос",
+          final: true,
+        },
+      ],
+    },
+    chat_id: "old",
+    chat_title: "Интервью",
+    can_send: true,
+    disabled: false,
+    theme: "dark",
+    ui_scale: 100,
+    dictionary: [],
+  };
+  api.state.mockResolvedValue(state);
+  api.ready.mockResolvedValue(undefined);
+  api.execute.mockImplementation(({ name }) =>
+    name === "send" ? Promise.reject(new Error("Отправка не удалась")) : Promise.resolve(),
+  );
+  render(<AudioWindow />);
+  const question = await screen.findByRole("button", { name: /Собеседник.*Вопрос/ });
+  await userEvent.click(question);
+  await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
+  expect(await screen.findByText(/Отправка не удалась/)).toBeTruthy();
+  expect(question.getAttribute("aria-pressed")).toBe("true");
+  api.state.mockResolvedValue({ ...state, chat_id: "new", chat_title: "Другой чат" });
+  await screen.findByText("Чат: Другой чат");
+  expect(
+    screen.getByRole("button", { name: /Собеседник.*Вопрос/ }).getAttribute("aria-pressed"),
+  ).toBe("false");
+});
+
+it("clears transient state read errors when polling succeeds again", async () => {
+  const state = {
+    question: questionFixture(),
+    audio: { ...audioFixture(), available: false },
+    chat_id: "chat",
+    chat_title: "Активный чат",
+    theme: "dark",
+    ui_scale: 100,
+    dictionary: [],
+  };
+  api.state
+    .mockResolvedValueOnce(state)
+    .mockRejectedValueOnce(new Error("Временный сбой"))
+    .mockResolvedValue(state);
+  render(<AudioWindow />);
+  expect(await screen.findByText(/Временный сбой/)).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText(/Временный сбой/)).toBeNull());
 });
 
 it("switches between floating and left-attached modes", async () => {

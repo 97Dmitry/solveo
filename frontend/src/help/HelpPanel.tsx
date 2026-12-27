@@ -24,7 +24,7 @@ const windowKeys: [string, string][] = [
 const questions = (send: string): [string, string][] => [
   [
     "Как быстрее всего отправить вопрос собеседника?",
-    `Нажмите ${send ? send : "сочетание «Отправить новые реплики собеседника» (назначьте его в настройках на вкладке «Клавиши»)"} или кнопку «Новые реплики» на вкладке «Эфир» окна распознавания. В чат уйдут все реплики собеседника после последней отправленной, без промежуточной обработки: ответ начнётся так же быстро, как на обычный вопрос. Модель чата знает, что текст получен из распознавания речи, и учитывает возможные ошибки.`,
+    `Нажмите ${send ? `${send} или ` : ""}кнопку «Отправить новые реплики» на вкладке «Эфир». Если вы выбрали отдельные фразы, сначала снимите выделение. В чат уйдут все реплики собеседника после последней отправленной, без ожидания сборщика. Модель чата получит пометку о возможных ошибках распознавания.`,
   ],
   [
     "Что считается отправленной репликой?",
@@ -100,12 +100,14 @@ export function HelpPanel({
       </section>
       <section aria-labelledby="help-faq">
         <h3 id="help-faq">Частые вопросы</h3>
-        {questions(hotkeys["send-transcript"]).map(([question, answer]) => (
-          <details className="help-faq" key={question}>
-            <summary>{question}</summary>
-            <p>{answer}</p>
-          </details>
-        ))}
+        {questions(errors["send-transcript"] ? "" : hotkeys["send-transcript"]).map(
+          ([question, answer]) => (
+            <details className="help-faq" key={question}>
+              <summary>{question}</summary>
+              <p>{answer}</p>
+            </details>
+          ),
+        )}
       </section>
     </div>
   );

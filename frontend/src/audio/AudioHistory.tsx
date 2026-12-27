@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { RefreshCw, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, RefreshCw, Search } from "lucide-react";
 import { audioHistory, type AudioHistoryDocument } from "../bridge/wails";
 import { Button, IconButton } from "../ui/Button";
 import { sourceLabel } from "./actions";
@@ -74,6 +74,9 @@ function Highlight({ text, query }: { text: string; query: string }) {
 // opens and when the chat changes. An epoch prevents closed or superseded loads from displaying
 // old chats. Rows are plain selectable text; archive rows never join the live transcript.
 export function AudioHistory({ chatID }: { chatID: string }) {
+  return <ChatTimeline key={chatID} chatID={chatID} />;
+}
+function ChatTimeline({ chatID }: { chatID: string }) {
   const [document, setDocument] = useState<AudioHistoryDocument>();
   // undefined shows the latest page.
   const [page, setPage] = useState<number>();
@@ -81,8 +84,17 @@ export function AudioHistory({ chatID }: { chatID: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
   const epoch = useRef(0);
   const list = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    if (confirmDelete) cancelButton.current?.focus();
+  }, [confirmDelete]);
+  const cancelDelete = () => {
+    setConfirmDelete(false);
+    deleteButton.current?.focus();
+  };
   const loadCurrent = useCallback(async () => {
     const request = ++epoch.current;
     setDocument(undefined);
@@ -160,13 +172,13 @@ export function AudioHistory({ chatID }: { chatID: string }) {
   const span = document?.started_at && period(document.started_at, document.ended_at);
   return (
     <section className="audio-history" aria-label="Голосовая история чата">
-      <div className="history-toolbar">
-        <label className="history-search">
+      <div className="timeline-toolbar">
+        <label className="timeline-search">
           <Search size={15} aria-hidden="true" />
           <input
             type="search"
             aria-label="Поиск по истории"
-            placeholder="Поиск по истории"
+            placeholder="Поиск"
             value={query}
             disabled={total === 0}
             onChange={(e) => {
@@ -182,6 +194,24 @@ export function AudioHistory({ chatID }: { chatID: string }) {
         >
           <RefreshCw size={16} />
         </IconButton>
+        {pages > 1 && (
+          <>
+            <IconButton
+              label="Предыдущие фразы"
+              disabled={current === 0}
+              onClick={() => setPage(current - 1)}
+            >
+              <ChevronLeft size={16} />
+            </IconButton>
+            <IconButton
+              label="Следующие фразы"
+              disabled={current + 1 >= pages}
+              onClick={() => setPage(current + 1)}
+            >
+              <ChevronRight size={16} />
+            </IconButton>
+          </>
+        )}
       </div>
       {busy && <p role="status">Загрузка истории…</p>}
       {error && (
@@ -198,29 +228,23 @@ export function AudioHistory({ chatID }: { chatID: string }) {
         <p className="transcript-empty">Голосовой истории в этом чате пока нет</p>
       )}
       {total > 0 && (
-        <p className="history-summary">
-          {needle ? `Найдено: ${matches.length} из ${total}` : phrases(total)}
-          {span && ` · ${span}`}
-        </p>
-      )}
-      {pages > 1 && (
-        <div className="history-pagination">
-          <Button disabled={current === 0} onClick={() => setPage(current - 1)}>
-            Предыдущие фразы
-          </Button>
+        <p className="history-summary" role="status">
           <span>
-            Страница {current + 1} из {pages}
+            {needle ? `Найдено: ${matches.length} из ${total}` : phrases(total)}
+            {span && <span className="history-period"> · {span}</span>}
           </span>
-          <Button disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>
-            Следующие фразы
-          </Button>
-        </div>
+          {pages > 1 && (
+            <span>
+              Страница {current + 1} из {pages}
+            </span>
+          )}
+        </p>
       )}
       {total > 0 && needle && matches.length === 0 && (
         <p className="transcript-empty">Ничего не найдено</p>
       )}
       {rows.length > 0 && (
-        <ol className="history-list" ref={list}>
+        <ol className="timeline-phrases" tabIndex={0} aria-label="Сохранённые фразы" ref={list}>
           {rows.map((row, index) => (
             <Fragment key={row.id}>
               {startsBlock(row, rows[index - 1]) && (
@@ -250,7 +274,12 @@ export function AudioHistory({ chatID }: { chatID: string }) {
           total > 0 ||
           document.errors.length > 0 ||
           document.submissions.length > 0) && (
-          <details className="history-metadata" key={chatID}>
+          <details
+            className="history-metadata"
+            onToggle={(event) => {
+              if (!event.currentTarget.open) setConfirmDelete(false);
+            }}
+          >
             <summary>
               Подробности
               {document.errors.length > 0 && ` · ошибок: ${document.errors.length}`}
@@ -316,24 +345,34 @@ export function AudioHistory({ chatID }: { chatID: string }) {
                 </ul>
               </details>
             )}
-            {confirmDelete ? (
+            <Button
+              className="danger"
+              ref={deleteButton}
+              disabled={busy}
+              onClick={() => {
+                if (confirmDelete) cancelButton.current?.focus();
+                else setConfirmDelete(true);
+              }}
+            >
+              Удалить голосовую историю этого чата
+            </Button>
+            {confirmDelete && (
               <div
                 className="history-delete"
                 role="group"
                 aria-label="Подтверждение удаления истории"
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && !busy) cancelDelete();
+                }}
               >
-                <p>Удалить голосовую историю этого чата? Восстановить её будет невозможно.</p>
+                <p>Удалить всю голосовую историю чата? Восстановить её будет невозможно.</p>
+                <Button ref={cancelButton} disabled={busy} onClick={cancelDelete}>
+                  Отмена
+                </Button>
                 <Button className="danger" disabled={busy} onClick={() => void remove()}>
                   Подтвердить удаление
                 </Button>
-                <Button disabled={busy} onClick={() => setConfirmDelete(false)}>
-                  Отмена
-                </Button>
               </div>
-            ) : (
-              <Button className="danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
-                Удалить голосовую историю этого чата
-              </Button>
             )}
           </details>
         )}

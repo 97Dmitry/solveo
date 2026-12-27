@@ -49,6 +49,23 @@ func TestTakenHotkeyDoesNotBlockStartup(t *testing.T) {
 		t.Fatal("other hotkeys must still be registered")
 	}
 }
+func TestAudioHintRequiresRegisteredShortcut(t *testing.T) {
+	key := hotkeys.Defaults()[hotkeys.SendTranscript]
+	c, _ := setupHotkeys(t, key)
+	if got := c.AudioWindowTarget().SendHotkey; got != "" {
+		t.Fatal("shortcut unavailable:", got)
+	}
+	c, _ = setupHotkeys(t)
+	if got := c.AudioWindowTarget().SendHotkey; got != key || key == "" {
+		t.Fatal("missing shortcut:", got)
+	}
+	if err := c.SuspendHotkeys(true); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.AudioWindowTarget().SendHotkey; got != "" {
+		t.Fatal("shortcut suspended:", got)
+	}
+}
 func TestConflictingHotkeysAreNotSavedAndOldOnesRestored(t *testing.T) {
 	c, host := setupHotkeys(t, "Ctrl+Alt+K")
 	cfg := c.Snapshot().Settings

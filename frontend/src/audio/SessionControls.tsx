@@ -34,7 +34,8 @@ export function SessionControls({
   actions: AudioActions;
   onSetup: () => void;
 }) {
-  const needsCheck = audio.available && audio.checks.length === 0 && audio.busy === "";
+  const needsCheck =
+    audio.available && audio.checks.length === 0 && audio.busy === "" && audio.model !== "ready";
   const { refresh } = actions;
   // A later empty list means a check is already running.
   const asked = useRef("");
@@ -76,7 +77,7 @@ export function SessionControls({
         {audio.provider.start_label}
       </Button>
     );
-  else if (audio.checks.length > 0)
+  else
     action = (
       <Button onClick={onSetup}>
         <Settings2 size={15} />
@@ -94,7 +95,7 @@ export function SessionControls({
           {audio.provider.label}
         </span>
         {audio.busy !== "" && (
-          <span className="audio-progress" aria-live="polite">
+          <span className="audio-progress" aria-live="polite" title={audio.progress}>
             {audio.progress || "Выполняется…"}
           </span>
         )}

@@ -1,5 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowDown } from "lucide-react";
 import type { TranscriptSegment } from "../bridge/state";
+import { IconButton } from "../ui/Button";
 import { sourceLabel } from "./actions";
 const time = new Intl.DateTimeFormat(undefined, {
   hour: "2-digit",
@@ -20,52 +22,78 @@ export function TranscriptList({
   empty: string;
 }) {
   const ref = useRef<HTMLOListElement>(null);
-  const pinned = useRef(true);
+  const [away, setAway] = useState(false);
   const last = segments.at(-1);
   useEffect(() => {
     const list = ref.current;
-    if (list && pinned.current) list.scrollTop = list.scrollHeight;
-  }, [segments.length, last?.text]);
+    if (!list) setAway(false);
+    else if (!away) list.scrollTop = list.scrollHeight;
+  }, [segments.length, last?.id, last?.text, away]);
+  const emptyList = !last;
+  useEffect(() => {
+    const list = ref.current;
+    if (away || !list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      list.scrollTop = list.scrollHeight;
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [away, emptyList]);
   if (segments.length === 0) return <p className="transcript-empty">{empty}</p>;
   return (
-    <ol
-      ref={ref}
-      className="transcript"
-      onScroll={(e) => {
-        const list = e.currentTarget;
-        pinned.current = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
-      }}
-    >
-      {segments.map((s) => (
-        <li key={s.id}>
-          <button
-            type="button"
-            className={`segment ${s.track} ${s.final ? "" : "partial"} ${s.sent === true ? "sent" : ""}`}
-            aria-pressed={selected.has(s.id)}
-            disabled={!s.final}
-            title={
-              s.final
-                ? s.sent === true
-                  ? "Уже отправлена в чат"
-                  : "Выбрать фразу"
-                : "Фраза ещё распознаётся"
-            }
-            onClick={() => onToggle(s.id)}
-          >
-            <span className="segment-meta">
-              <span>
-                {sourceLabel[s.track]}
-                {s.provider_label ? ` · ${s.provider_label}` : ""}
+    <div className="transcript-viewport">
+      <ol
+        ref={ref}
+        className="transcript"
+        onScroll={(e) => {
+          const list = e.currentTarget;
+          if (list.clientHeight > 0)
+            setAway(
+              list.scrollHeight - list.scrollTop - list.clientHeight >
+                Math.min(24, list.clientHeight / 3),
+            );
+        }}
+      >
+        {segments.map((s) => (
+          <li key={s.id}>
+            <button
+              type="button"
+              className={`segment ${s.track} ${s.final ? "" : "partial"} ${s.sent === true ? "sent" : ""}`}
+              aria-pressed={selected.has(s.id)}
+              disabled={!s.final}
+              title={
+                s.final
+                  ? s.sent === true
+                    ? "Уже отправлена в чат"
+                    : "Выбрать фразу"
+                  : "Фраза ещё распознаётся"
+              }
+              onClick={() => onToggle(s.id)}
+            >
+              <span className="segment-meta">
+                <span>
+                  {sourceLabel[s.track]}
+                  {s.provider_label ? ` · ${s.provider_label}` : ""}
+                </span>
+                <span>
+                  {s.sent === true && <span className="segment-sent">отправлено · </span>}
+                  <time dateTime={s.started_at}>{time.format(new Date(s.started_at))}</time>
+                </span>
               </span>
-              <span>
-                {s.sent === true && <span className="segment-sent">отправлено · </span>}
-                <time dateTime={s.started_at}>{time.format(new Date(s.started_at))}</time>
-              </span>
-            </span>
-            <span className="segment-text">{s.text || "…"}</span>
-          </button>
-        </li>
-      ))}
-    </ol>
+              <span className="segment-text">{s.text || "…"}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+      {away && (
+        <IconButton
+          className="transcript-down"
+          label="К последней реплике"
+          onClick={() => setAway(false)}
+        >
+          <ArrowDown size={17} />
+        </IconButton>
+      )}
+    </div>
   );
 }

@@ -7,10 +7,10 @@ export type AudioActions = {
   startListening: () => void;
   stopListening: () => void;
   clear: () => void;
-  send: (segmentIDs: string[]) => void;
+  send: (segmentIDs: string[]) => Promise<boolean>;
   // sendUnsent sends every interviewer phrase after the last sent one; Go waits for a phrase in progress.
   sendUnsent: () => void;
-  insert: (text: string) => void;
+  insert: (text: string) => Promise<boolean>;
   selectProvider: (id: string) => void;
   setKey: (provider: string, key: string) => void;
   deleteKey: (provider: string) => void;
