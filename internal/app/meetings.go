@@ -62,6 +62,9 @@ func (c *Controller) MeetingCommand(cmd MeetingCommand) error {
 	case "stop":
 		c.captureMu.Lock()
 		defer c.captureMu.Unlock()
+		if active := m.State().RecordingID; active != "" && active != cmd.ID {
+			return errors.New("Запись изменилась. Проверьте текущую встречу перед остановкой")
+		}
 		return m.Stop()
 	case "transcribe", "summary":
 		return m.Process(ctx, cmd.ID, cmd.Action, cmd.Partial)

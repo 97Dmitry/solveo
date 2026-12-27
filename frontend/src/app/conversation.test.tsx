@@ -48,7 +48,7 @@ vi.mock("../bridge/wails", async () => {
     suspendHotkeys: async () => {},
   };
 });
-import { snapshotFixture } from "../bridge/test-fixture";
+import { audioFixture, snapshotFixture } from "../bridge/test-fixture";
 afterEach(cleanup);
 it("keeps the next question editable across preparation, waiting, streaming and saving", async () => {
   Element.prototype.scrollTo = vi.fn();
@@ -182,6 +182,29 @@ it("opens detached audio without placing a panel in the conversation", async () 
   expect(transport.showAudio).toHaveBeenCalled();
   expect(screen.queryByRole("region", { name: "Распознавание речи" })).toBeNull();
   expect(screen.getByRole("textbox", { name: "Вопрос" })).toBeTruthy();
+});
+
+it("distinguishes speech recognition from saving a meeting even during a state transition", async () => {
+  render(<App />);
+  const button = await screen.findByRole("button", { name: "Речь: открыть окно распознавания" });
+  act(() =>
+    transport.listeners.get("solveo:audio")?.({ ...audioFixture(), revision: 7, listening: true }),
+  );
+  expect(button.textContent).toBe("Слушаю");
+  expect(button.title).toContain("распознавания");
+  act(() =>
+    transport.listeners.get("solveo:state")?.({
+      ...snapshotFixture(),
+      revision: 201,
+      meeting_recording_id: "meeting",
+    }),
+  );
+  expect(button.textContent).toBe("Запись");
+  expect(button.getAttribute("aria-label")).toContain("Запись встречи");
+  act(() => transport.listeners.get("solveo:audio")?.({ ...audioFixture(), revision: 8 }));
+  expect(button.textContent).toBe("Запись");
+  act(() => transport.listeners.get("solveo:state")?.({ ...snapshotFixture(), revision: 202 }));
+  expect(button.textContent).toBe("Речь");
 });
 
 it("offers full-screen capture from the snapshot menu", async () => {

@@ -45,7 +45,7 @@
   line-height: 1.2;
   text-align: center;
 }
-.session-bar .button.listening {
+.session-bar .button.stop-capture {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
@@ -85,8 +85,12 @@
 }
 .session-indicator.listening .session-dot,
 .tab-dot.listening {
-  background: var(--danger);
+  background: var(--accent);
   animation: audio-pulse 1.6s ease-in-out infinite;
+}
+.session-indicator.recording .session-dot,
+.tab-dot.recording {
+  background: var(--danger);
 }
 .tab-dot.attention {
   background: var(--accent);
@@ -514,6 +518,9 @@
   }
 }
 @container speech (max-width: 339px) {
+  .stop-suffix {
+    display: none;
+  }
   .audio-tab:has(svg) {
     flex: 0 0 34px;
   }

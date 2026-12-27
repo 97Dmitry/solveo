@@ -9,12 +9,14 @@ import { TranscriptList } from "./TranscriptList";
 // phrases are dropped on every render. Nothing is sent automatically.
 export function LiveTranscript({
   audio,
+  recording = false,
   disabled,
   canSend,
   sendHotkey,
   actions,
 }: {
   audio: AudioState;
+  recording?: boolean;
   disabled: boolean;
   canSend: boolean;
   sendHotkey: string;
@@ -49,11 +51,13 @@ export function LiveTranscript({
         selected={selected}
         onToggle={toggle}
         empty={
-          audio.listening
-            ? "Жду речь…"
-            : audio.model === "ready"
-              ? "Нажмите «Слушать», чтобы начать. Выбранные фразы можно отправить в чат."
-              : "Фразы появятся здесь во время прослушивания."
+          recording
+            ? "После остановки запись можно расшифровать на вкладке «Встречи»."
+            : audio.listening
+              ? "Жду речь…"
+              : audio.model === "ready"
+                ? "Нажмите «Слушать», чтобы начать. Выбранные фразы можно отправить в чат."
+                : "Фразы появятся здесь во время прослушивания."
         }
       />
       {audio.segments.length > 0 && (

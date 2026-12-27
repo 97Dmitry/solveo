@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { audioFixture, questionFixture } from "../bridge/test-fixture";
+import { emptyMeetingState } from "../bridge/meeting-state";
 import { AudioWindow } from "./AudioWindow";
 type Command = { name: string; question?: { action: string; chat_id: string } };
 const api = vi.hoisted(() => ({
@@ -10,7 +11,8 @@ const api = vi.hoisted(() => ({
   ready: vi.fn(),
   execute: vi.fn<(command: Command) => Promise<void>>(),
 }));
-vi.mock("../bridge/wails", () => ({ audioWindow: api }));
+const meetings = vi.hoisted(() => ({ list: vi.fn(), command: vi.fn() }));
+vi.mock("../bridge/wails", () => ({ audioWindow: api, meetingBridge: meetings }));
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -54,6 +56,46 @@ it("shows the target chat and sends selected final IDs with that target", async 
     expect(api.execute).toHaveBeenCalledWith({ name: "sendUnsent", chat_id: "chat" }),
   );
   expect(api.ready).toHaveBeenCalled();
+});
+
+it("keeps Stop tied to the current recording across tabs while the main chat is busy", async () => {
+  api.state.mockResolvedValue({
+    question: questionFixture(),
+    audio: { ...audioFixture(), available: false },
+    disabled: true,
+    meetings: { ...emptyMeetingState, recording_id: "meeting" },
+    chat_id: "chat",
+    chat_title: "Встреча",
+    theme: "dark",
+    ui_scale: 100,
+    dictionary: [],
+  });
+  api.ready.mockResolvedValue(undefined);
+  meetings.list.mockResolvedValue({ items: [], notice: "" });
+  meetings.command
+    .mockRejectedValueOnce(new Error("Запись изменилась"))
+    .mockResolvedValue(undefined);
+  render(<AudioWindow />);
+  const tab = await screen.findByRole("tab", { name: "Встречи: идёт запись" });
+  expect(tab.getAttribute("aria-selected")).toBe("false");
+  expect(screen.queryByText("Не подключён")).toBeNull();
+  expect(screen.getByText(/После остановки/)).toBeTruthy();
+  const stop = screen.getByRole("button", { name: "Остановить запись" });
+  await userEvent.click(stop);
+  expect((await screen.findByRole("alert")).textContent).toBe("Запись изменилась");
+  await userEvent.click(tab);
+  expect(screen.getByRole("button", { name: "Остановить запись" })).toBe(stop);
+  await userEvent.click(stop);
+  expect(meetings.command).toHaveBeenCalledTimes(2);
+  expect(meetings.command).toHaveBeenLastCalledWith({
+    action: "stop",
+    id: "meeting",
+    title: "",
+    tracks: [],
+    partial: false,
+  });
+  expect(screen.queryByText("Запись изменилась")).toBeNull();
+  expect(stop.hasAttribute("disabled")).toBe(true);
 });
 
 it("keeps failed sends in the same chat but drops selection when the target changes", async () => {

@@ -137,9 +137,6 @@ export function Meetings({
             {recordingInfo && (
               <span>{clock((now - Date.parse(recordingInfo.started_at)) / 1000)}</span>
             )}
-            <Button disabled={pending} onClick={() => void run("stop")}>
-              Остановить запись
-            </Button>
           </div>
         ) : (
           <>

@@ -1958,18 +1958,14 @@ input[type="range"] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.header-actions .audio-toggle.recording::after {
-  content: "";
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--danger);
+.header-actions .audio-toggle.listening {
+  background: var(--field);
+  color: var(--accent);
 }
-.header-actions .audio-toggle {
-  position: relative;
+.header-actions .audio-toggle.recording {
+  background: var(--field);
+  color: var(--danger);
+  font-weight: 600;
 }
 .audio-provider,
 .audio-key {

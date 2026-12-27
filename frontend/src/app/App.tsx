@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
+  AudioLines,
+  CircleDot,
   CircleHelp,
   History,
   Image,
@@ -35,6 +37,13 @@ import { Drawer } from "../ui/Drawer";
 import { CaptureToolbar } from "./CaptureToolbar";
 import { Notifications } from "./Notifications";
 import "./theme.css";
+
+const speechButtons = {
+  idle: { icon: Mic, text: "Речь", label: "Речь: открыть окно распознавания" },
+  listening: { icon: AudioLines, text: "Слушаю", label: "Слушаю: открыть окно распознавания" },
+  recording: { icon: CircleDot, text: "Запись", label: "Запись встречи: открыть окно речи" },
+};
+
 type Panel = "closed" | "configuration" | "settings" | "history" | "images" | "queue" | "help";
 export default function App() {
   const state = useSyncExternalStore(client.subscribe, client.getState);
@@ -179,11 +188,12 @@ export default function App() {
       onRemove={(id) => void actions.remove(s.active_chat_id, id)}
     />
   );
-  const audioLabel = s.meeting_recording_id
-    ? "Речь: идёт запись встречи"
+  const speechMode = s.meeting_recording_id
+    ? "recording"
     : state.audio.listening
-      ? "Речь: распознавание включено"
-      : "Речь: открыть окно распознавания";
+      ? "listening"
+      : "idle";
+  const { icon: SpeechIcon, label: audioLabel, text: speechText } = speechButtons[speechMode];
   const toggle = !s.hotkey_errors.toggle && s.settings.hotkeys.toggle;
   const hasContext =
     s.config.context || s.config.position || s.config.instructions || s.context_files.length > 0;
@@ -253,11 +263,11 @@ export default function App() {
           <Button
             title={audioLabel}
             aria-label={audioLabel}
-            className={`audio-toggle ${state.audio.listening || s.meeting_recording_id ? "recording" : ""}`}
+            className={`audio-toggle ${speechMode}`}
             onClick={() => void actions.showAudioWindow()}
           >
-            <Mic size={17} />
-            <span>Речь</span>
+            <SpeechIcon size={17} />
+            <span>{speechText}</span>
           </Button>
           <Button
             className="history-toggle"

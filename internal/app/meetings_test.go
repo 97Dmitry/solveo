@@ -31,7 +31,19 @@ func TestMeetingOwnsCaptureAndOriginalChat(t *testing.T) {
 	if e != nil || d.ChatID != chatID {
 		t.Fatalf("meeting changed owner %+v %v", d, e)
 	}
-	if e = c.MeetingCommand(MeetingCommand{Action: "stop"}); e != nil {
+	if e = c.MeetingCommand(MeetingCommand{Action: "stop", ID: id}); e != nil {
+		t.Fatal(e)
+	}
+	if e = c.MeetingCommand(MeetingCommand{Action: "start", Title: "Next", Tracks: []string{"mic"}}); e != nil {
+		t.Fatal(e)
+	}
+	next := c.MeetingState().RecordingID
+	for _, stale := range []string{id, ""} {
+		if err := c.MeetingCommand(MeetingCommand{Action: "stop", ID: stale}); err == nil || c.MeetingState().RecordingID != next {
+			t.Fatal("stale command stopped a different meeting")
+		}
+	}
+	if e = c.MeetingCommand(MeetingCommand{Action: "stop", ID: next}); e != nil {
 		t.Fatal(e)
 	}
 }

@@ -15,7 +15,7 @@ import { QuestionCard, QuestionToggle } from "./QuestionCard";
 import { QuestionSettings } from "./QuestionSettings";
 import { RecognitionSettings } from "./RecognitionSettings";
 import { needsSetup } from "./readiness";
-import { SessionControls } from "./SessionControls";
+import { RecordingControls, SessionControls } from "./SessionControls";
 
 import { Meetings } from "./Meetings";
 import { emptyMeetingState } from "../bridge/meeting-state";
@@ -150,6 +150,8 @@ export function AudioWindow() {
     setDictionary: (phrases) => void execute("setDictionary", { phrases }),
   };
   const disabled = pending || view.disabled;
+  const meetings = view.meetings ?? emptyMeetingState;
+  const recording = meetings.recording_id;
   const history = view.audio.history_enabled;
   const active = tab === "history" && !history ? "live" : tab;
   const chatTitle = view.chat_title || "Новый чат";
@@ -192,15 +194,16 @@ export function AudioWindow() {
             {view.docked ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
           </IconButton>
         </div>
-        <SessionControls
-          audio={view.audio}
-          disabled={
-            pending ||
-            (!view.audio.listening && (view.disabled || Boolean(view.meetings?.recording_id)))
-          }
-          actions={actions}
-          onSetup={() => open("settings")}
-        />
+        {recording ? (
+          <RecordingControls key={recording} id={recording} onError={setError} />
+        ) : (
+          <SessionControls
+            audio={view.audio}
+            disabled={pending || (!view.audio.listening && view.disabled)}
+            actions={actions}
+            onSetup={() => open("settings")}
+          />
+        )}
       </header>
       <AudioAlerts audio={view.audio} window={pollError || error || view.window_error} />
       <Tabs.Root
@@ -215,11 +218,13 @@ export function AudioWindow() {
             Эфир
             {view.audio.listening && <span className="tab-dot listening" aria-hidden="true" />}
           </Tabs.Trigger>
-          <Tabs.Trigger className="audio-tab" value="meetings">
+          <Tabs.Trigger
+            className="audio-tab"
+            value="meetings"
+            aria-label={recording ? "Встречи: идёт запись" : undefined}
+          >
             Встречи
-            {view.meetings?.recording_id && (
-              <span className="tab-dot listening" aria-label="идёт запись встречи" />
-            )}
+            {recording && <span className="tab-dot recording" aria-hidden="true" />}
           </Tabs.Trigger>
           {history && (
             <Tabs.Trigger className="audio-tab" value="history">
@@ -268,6 +273,7 @@ export function AudioWindow() {
           />
           <LiveTranscript
             audio={view.audio}
+            recording={Boolean(recording)}
             disabled={disabled}
             canSend={!disabled && view.can_send}
             sendHotkey={view.send_hotkey}
@@ -281,7 +287,7 @@ export function AudioWindow() {
           hidden={active !== "meetings"}
         >
           <Meetings
-            state={view.meetings ?? emptyMeetingState}
+            state={meetings}
             listening={view.audio.listening}
             active={active === "meetings"}
           />
