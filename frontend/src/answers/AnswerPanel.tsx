@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, CornerDownLeft, RotateCcw } from "lucide-react";
 import { answersWindow, type AnswersWindowView, type AutoAnswerDetail } from "../bridge/wails";
+import { errorText } from "../bridge/state";
 import { Markdown } from "../chat/Markdown";
 import { Button } from "../ui/Button";
 
@@ -70,7 +71,7 @@ export function AnswerPanel({
                 ? previous.detail
                 : undefined,
             saved: previous?.saved,
-            error: String(error),
+            error: errorText(error),
           }));
       } finally {
         if (!stopped && (streamed || retry))
@@ -130,8 +131,13 @@ export function AnswerPanel({
             {copied === detail.text ? "Ответ скопирован" : "Скопировать ответ"}
           </Button>
         )}
-        <Button className="small" disabled={disabled} onClick={() => execute("insertAnswer")}>
-          <CornerDownLeft size={13} /> В поле ввода чата
+        <Button
+          className="small"
+          disabled={disabled}
+          title="Добавить вопрос в черновик без отправки"
+          onClick={() => execute("insertAnswer")}
+        >
+          <CornerDownLeft size={13} /> Вставить вопрос в чат
         </Button>
         {canRetry && (
           <Button
@@ -165,28 +171,42 @@ function DiscardAnswer({
   onDiscard: () => void;
 }) {
   const [confirm, setConfirm] = useState(false);
-  if (!confirm)
-    return (
-      <Button className="small danger" disabled={disabled} onClick={() => setConfirm(true)}>
-        Отбросить
-      </Button>
-    );
+  const toggle = useRef<HTMLButtonElement>(null);
   return (
-    <div className="answers-discard">
-      <p>{refinement ? "Отбросить несохранённое уточнение?" : "Отбросить несохранённый ответ?"}</p>
-      <Button className="small" onClick={() => setConfirm(false)}>
-        Отмена
-      </Button>
-      <Button
-        className="small danger"
-        disabled={disabled}
-        onClick={() => {
+    <div
+      className={confirm ? "answers-discard" : undefined}
+      onKeyDown={(e) => {
+        if (confirm && e.key === "Escape") {
           setConfirm(false);
-          onDiscard();
-        }}
+          toggle.current?.focus();
+        }
+      }}
+    >
+      {confirm && (
+        <p role="status">
+          {refinement ? "Отбросить несохранённое уточнение?" : "Отбросить несохранённый ответ?"}
+        </p>
+      )}
+      <Button
+        ref={toggle}
+        className={confirm ? "small" : "small danger"}
+        disabled={!confirm && disabled}
+        onClick={() => setConfirm(!confirm)}
       >
-        Отбросить ответ
+        {confirm ? "Отмена" : "Отбросить"}
       </Button>
+      {confirm && (
+        <Button
+          className="small danger"
+          disabled={disabled}
+          onClick={() => {
+            setConfirm(false);
+            onDiscard();
+          }}
+        >
+          Отбросить ответ
+        </Button>
+      )}
     </div>
   );
 }
