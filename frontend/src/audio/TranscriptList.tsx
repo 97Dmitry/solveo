@@ -8,8 +8,8 @@ const time = new Intl.DateTimeFormat(undefined, {
   minute: "2-digit",
   second: "2-digit",
 });
-// Live transcript rows, newest at the bottom. Only final phrases are selectable; the list follows
-// new phrases unless the user scrolled up to read.
+// Final phrases can be sent; interrupted phrases are selectable for manual review.
+// Follow new phrases unless the user scrolled up to read.
 export function TranscriptList({
   segments,
   selected,
@@ -60,13 +60,15 @@ export function TranscriptList({
               type="button"
               className={`segment ${s.track} ${s.final ? "" : "partial"} ${s.sent === true ? "sent" : ""}`}
               aria-pressed={selected.has(s.id)}
-              disabled={!s.final}
+              disabled={!s.final && !s.incomplete}
               title={
-                s.final
-                  ? s.sent === true
-                    ? "Уже отправлена в чат"
-                    : "Выбрать фразу"
-                  : "Фраза ещё распознаётся"
+                s.incomplete
+                  ? "Перенесите текст в поле ввода и проверьте его перед отправкой"
+                  : s.final
+                    ? s.sent === true
+                      ? "Уже отправлена в чат"
+                      : "Выбрать фразу"
+                    : "Фраза ещё распознаётся"
               }
               onClick={() => onToggle(s.id)}
             >
@@ -80,6 +82,9 @@ export function TranscriptList({
                   <time dateTime={s.started_at}>{time.format(new Date(s.started_at))}</time>
                 </span>
               </span>
+              {s.incomplete && (
+                <strong className="segment-review">Неполная фраза · только в поле ввода</strong>
+              )}
               <span className="segment-text">{s.text || "…"}</span>
             </button>
           </li>

@@ -21,6 +21,25 @@ func ready(t *testing.T, b *Builder) Input {
 	}
 	return in
 }
+func TestInterruptReleasesOnlyTheAffectedPartialAndPreservesPause(t *testing.T) {
+	b := New("c")
+	b.Enable(true)
+	b.Observe(Segment{ID: "a", Track: "system"})
+	b.Observe(Segment{ID: "b", Track: "system"})
+	b.Interrupt("a")
+	b.Interrupt("a")
+	if !b.View().Unincluded {
+		t.Fatal("unrelated partial lost")
+	}
+	b.Enable(false)
+	b.Interrupt("b")
+	b.Enable(true)
+	b.Observe(seg("b", "system", "late final"))
+	if _, ok := b.Begin(time.Now()); ok || b.View().Unincluded {
+		t.Fatal("excluded evidence returned after a pause")
+	}
+}
+
 func TestFreshnessAndManualVersion(t *testing.T) {
 	b := New("c")
 	b.Enable(true)

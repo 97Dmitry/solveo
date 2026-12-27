@@ -5,7 +5,7 @@ import { Button, IconButton } from "../ui/Button";
 import { unsentCount, type AudioActions } from "./actions";
 import { TranscriptList } from "./TranscriptList";
 
-// LiveTranscript keeps only the phrase selection locally; selections of vanished or still-partial
+// LiveTranscript keeps only the phrase selection locally; selections of vanished or still-changing
 // phrases are dropped on every render. Nothing is sent automatically.
 export function LiveTranscript({
   audio,
@@ -22,9 +22,12 @@ export function LiveTranscript({
 }) {
   const unsent = unsentCount(audio.segments);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const finals = new Set(audio.segments.filter((s) => s.final).map((s) => s.id));
-  const selected = new Set([...picked].filter((id) => finals.has(id)));
+  const selectable = new Set(
+    audio.segments.filter((s) => s.final || s.incomplete).map((s) => s.id),
+  );
+  const selected = new Set([...picked].filter((id) => selectable.has(id)));
   const chosen = audio.segments.filter((s) => selected.has(s.id));
+  const requiresReview = chosen.some((s) => !s.final || s.incomplete);
   const toggle = (id: string) => {
     const next = new Set(selected);
     if (next.has(id)) next.delete(id);
@@ -73,15 +76,17 @@ export function LiveTranscript({
                 <CornerDownLeft size={15} />
                 <span>В поле ввода</span>
               </Button>
-              <Button
-                className="primary"
-                disabled={!canSend || audio.sending_unsent}
-                title="Отправить выбранные фразы в чат"
-                onClick={() => void submit("send")}
-              >
-                <Send size={14} />
-                Отправить
-              </Button>
+              {!requiresReview && (
+                <Button
+                  className="primary"
+                  disabled={!canSend || audio.sending_unsent}
+                  title="Отправить выбранные фразы в чат"
+                  onClick={() => void submit("send")}
+                >
+                  <Send size={14} />
+                  Отправить
+                </Button>
+              )}
             </>
           ) : (
             <TranscriptCommands disabled={disabled} onClear={actions.clear}>

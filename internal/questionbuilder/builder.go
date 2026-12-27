@@ -140,6 +140,18 @@ func (b *Builder) Exclude(ids []string) {
 		b.ignored[id] = true
 	}
 }
+
+// Interrupt releases only this unfinished utterance. Its interim text is not
+// evidence and the interruption must never advance the analysis boundary.
+func (b *Builder) Interrupt(id string) {
+	// A real final can arrive after Flush. Keep any explicit exclusion from
+	// a pause so it cannot become evidence in the next listening interval.
+	if b.partial[id] {
+		delete(b.partial, id)
+		b.revision++
+	}
+}
+
 func (b *Builder) Observe(s Segment) {
 	if b.ignored[s.ID] {
 		if s.Track == "system" && b.current.ID != "" {

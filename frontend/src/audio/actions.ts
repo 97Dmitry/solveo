@@ -20,11 +20,15 @@ export const sourceLabel = { system: "Собеседник", mic: "Микроф�
 
 // unsentCount counts interviewer phrases after the last sent phrase, like Go's «send new phrases».
 export function unsentCount(
-  segments: readonly { track: string; sent?: boolean | undefined }[],
+  segments: readonly {
+    track: string;
+    sent?: boolean | undefined;
+    incomplete?: boolean | undefined;
+  }[],
 ): number {
   let start = 0;
   segments.forEach((s, i) => {
     if (s.sent === true) start = i + 1;
   });
-  return segments.slice(start).filter((s) => s.track === "system").length;
+  return segments.slice(start).filter((s) => s.track === "system" && !s.incomplete).length;
 }

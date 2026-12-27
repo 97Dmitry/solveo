@@ -357,7 +357,7 @@ func (c *Controller) QuestionCommand(cmd QuestionCommand) error {
 	if cmd.Action == "enable" || cmd.Action == "auto-on" {
 		c.audio.mu.Lock()
 		for _, s := range c.audio.segments {
-			if !s.Final {
+			if !s.Final && !s.Incomplete {
 				excluded = append(excluded, s.ID)
 			}
 		}

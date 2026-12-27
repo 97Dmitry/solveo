@@ -166,6 +166,22 @@ it("labels sources and lets only final phrases be selected", async () => {
   expect(final.getAttribute("aria-pressed")).toBe("false");
 });
 
+it("offers interrupted speech for manual review only, outside send-new and send-selected", async () => {
+  const a = renderPanel(
+    audio({ segments: [{ ...seg("a:1", "неполный текст", false), incomplete: true }] }),
+  );
+  expect(
+    screen.getByRole("button", { name: "Отправить новые реплики" }).hasAttribute("disabled"),
+  ).toBe(true);
+  const row = screen.getByRole("button", { name: /неполный текст/ });
+  expect(row.textContent).toContain("Неполная фраза");
+  await userEvent.click(row);
+  expect(screen.queryByRole("button", { name: "Отправить" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "В поле ввода" }));
+  expect(a.insert).toHaveBeenCalledWith("неполный текст");
+  expect(a.send).not.toHaveBeenCalled();
+});
+
 it("sends selected ids in transcript order and clears the selection", async () => {
   const a = renderPanel(
     audio({

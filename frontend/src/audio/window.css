@@ -342,6 +342,10 @@
   opacity: 1;
   border-style: dashed;
 }
+.audio-window .segment-review {
+  color: var(--accent);
+  font-size: 12px;
+}
 .audio-window .segment[aria-pressed="true"] {
   background: color-mix(in srgb, var(--accent) 14%, var(--field));
 }

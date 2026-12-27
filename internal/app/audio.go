@@ -66,6 +66,7 @@ type TranscriptSegment struct {
 	StartedAt     string `json:"started_at"`
 	Text          string `json:"text"`
 	Final         bool   `json:"final"`
+	Incomplete    bool   `json:"incomplete,omitempty"`
 	// Sent marks a phrase included in an accepted submission (selection, question card or «new phrases»).
 	Sent bool `json:"sent,omitempty"`
 }
@@ -121,6 +122,7 @@ type audioSource struct {
 
 type audioState struct {
 	history   audioHistoryState
+	delivery  sync.Mutex // orders updates and stream ends across the handoff to the question builder
 	mu        sync.Mutex
 	revision  uint64
 	checks    []stt.Check
@@ -135,8 +137,8 @@ type audioState struct {
 	provider  stt.Provider
 	listening bool
 	sources   []*audioSource
-	tracks    map[string]string // stream ID → track, kept after stop for late finals
-	opening   map[string]string // source failures before the open batch is published
+	tracks    map[string]*audioTrack // kept after stop for late finals
+	opening   map[string]string      // source failures before the open batch is published
 	segments  []TranscriptSegment
 	revisions map[string]int
 	emitTimer *time.Timer
@@ -151,7 +153,7 @@ type audioState struct {
 
 func (a *audioState) init() {
 	a.model = audioModelStopped
-	a.tracks = map[string]string{}
+	a.tracks = map[string]*audioTrack{}
 	a.revisions = map[string]int{}
 }
 
@@ -560,9 +562,16 @@ func (c *Controller) audioSessionEnded(session stt.SessionAPI, lost error) {
 	a.session, a.provider, a.model, a.err, a.listening = nil, nil, audioModelFailed, uiText(lost.Error()), false
 	a.disposing = true
 	stops := a.stopSourcesLocked()
+	streams := make([]string, 0, len(a.sources))
+	for _, s := range a.sources {
+		streams = append(streams, s.stream)
+	}
 	c.audioChangedLocked()
 	a.mu.Unlock()
 	c.automaticAudioLost(lost.Error())
+	for _, stream := range streams {
+		c.endSpeechStream(stream)
+	}
 	for _, stop := range stops {
 		stop()
 	}
@@ -622,6 +631,7 @@ func (c *Controller) audioStreamFailed(e stt.StreamError) {
 	if systemFailed {
 		c.automaticAudioLost(e.Message)
 	}
+	c.endSpeechStream(e.StreamID)
 	if stop != nil {
 		stop()
 	}
@@ -748,7 +758,7 @@ func (c *Controller) startListening(startCtx context.Context, requireSystem bool
 		s := &audioSource{view: AudioSourceView{Track: string(src)}, stream: chat.ID()}
 		sources = append(sources, s)
 		a.mu.Lock()
-		a.tracks[s.stream] = string(src)
+		a.tracks[s.stream] = newAudioTrack(string(src))
 		a.opening[s.stream] = ""
 		if historyID != "" {
 			a.history.streams[s.stream] = a.history.current
@@ -766,6 +776,7 @@ func (c *Controller) startListening(startCtx context.Context, requireSystem bool
 			s.view.Device = dev.Name
 		}
 		if err != nil {
+			c.endSpeechStream(s.stream)
 			s.view.Error = uiText(err.Error())
 			firstErr = cmpErr(firstErr, err)
 			if src == audio.System {
@@ -790,6 +801,7 @@ func (c *Controller) startListening(startCtx context.Context, requireSystem bool
 				s.stop()
 			}
 			_ = session.CloseStream(s.stream)
+			c.endSpeechStream(s.stream)
 		}
 		if err := startCtx.Err(); err != nil {
 			return err
@@ -850,6 +862,7 @@ func (c *Controller) startListening(startCtx context.Context, requireSystem bool
 	c.audioChangedLocked()
 	a.mu.Unlock()
 	for _, source := range failed {
+		c.endSpeechStream(source.stream)
 		if source.stop != nil {
 			source.stop()
 		}
@@ -876,7 +889,7 @@ func (c *Controller) audioSink(session stt.SessionAPI, stream string) func(audio
 		if err := session.Push(stream, f.Rate, f.Channels, f.Samples); errors.Is(err, stt.ErrBackpressure) {
 			c.audio.mu.Lock()
 			if !c.audio.gap {
-				c.logger.Warn("speech backpressure: audio dropped", "track", c.audio.tracks[stream])
+				c.logger.Warn("speech backpressure: audio dropped", "track", c.audio.trackName(stream))
 				c.audio.gap, c.audio.err = true, gapMessage
 				c.audioChangedLocked()
 			}
@@ -914,6 +927,7 @@ func (c *Controller) audioCaptureFailed(stream string) func(error) {
 		if systemFailed {
 			c.automaticAudioLost(err.Error())
 		}
+		c.endSpeechStream(stream)
 	}
 }
 
@@ -962,19 +976,13 @@ func (c *Controller) StopListening() error {
 				c.audioStreamFailed(stt.StreamError{StreamID: stream, Message: "Не удалось завершить распознавание: " + err.Error()})
 			}
 			_ = session.CloseStream(stream)
+			c.endSpeechStream(stream)
 		}
 	}()
 	return nil
 }
 
 func (c *Controller) applyAudioUpdate(u stt.Update) {
-	var observed *questionbuilder.Segment
-	var ownerChat string
-	defer func() {
-		if observed != nil {
-			c.observeQuestion(ownerChat, *observed)
-		}
-	}()
 	c.syncAudioHistoryChat()
 	c.bindAudioHistoryUtterance(u.StreamID, u.UtteranceID)
 	if u.Kind == stt.KindFinal {
@@ -983,63 +991,75 @@ func (c *Controller) applyAudioUpdate(u stt.Update) {
 		}
 	}
 	a := &c.audio
+	a.delivery.Lock()
+	defer a.delivery.Unlock()
+	var observed *questionbuilder.Segment
+	var ownerChat string
+	defer func() {
+		if observed != nil {
+			c.observeQuestion(ownerChat, *observed)
+		}
+	}()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	track, ok := a.tracks[u.StreamID]
+	source, ok := a.tracks[u.StreamID]
 	if !ok {
 		return
 	}
-	if owner := a.history.utteranceChats[u.UtteranceID]; owner != "" && owner != a.history.chatID {
-		ownerChat = owner
-		at := a.history.started[u.UtteranceID]
-		if at == "" {
-			at = c.deps.Now().UTC().Format(time.RFC3339Nano)
-		}
-		observed = &questionbuilder.Segment{ID: u.UtteranceID, Track: track, Text: strings.TrimSpace(u.Text), At: at, Final: u.Kind == stt.KindFinal}
-		if u.Kind == stt.KindFinal {
-			c.recordAudioFinalLocked(u.StreamID, TranscriptSegment{ID: u.UtteranceID, Track: track, StartedAt: a.history.started[u.UtteranceID], Text: strings.TrimSpace(u.Text), Final: true})
-			delete(a.history.started, u.UtteranceID)
+	track := source.name
+	final := u.Kind == stt.KindFinal
+	incomplete := !final && source.pending == nil
+	text := strings.TrimSpace(u.Text)
+	if incomplete && text == "" {
+		return
+	}
+	i := slices.IndexFunc(a.segments, func(s TranscriptSegment) bool { return s.ID == u.UtteranceID })
+	if i >= 0 && (a.segments[i].Final || u.Kind == stt.KindStarted || u.Revision <= a.revisions[u.UtteranceID]) {
+		return
+	}
+	ownerChat = a.history.utteranceChats[u.UtteranceID]
+	if ownerChat == "" {
+		ownerChat = a.history.chatID
+	}
+	at := a.history.started[u.UtteranceID]
+	if at == "" {
+		at = c.deps.Now().UTC().Format(time.RFC3339Nano)
+	}
+	if final {
+		delete(source.pending, u.UtteranceID)
+		delete(a.history.started, u.UtteranceID)
+	} else if !incomplete {
+		source.pending[u.UtteranceID] = ownerChat
+	}
+	if !incomplete {
+		observed = &questionbuilder.Segment{ID: u.UtteranceID, Track: track, Text: text, At: at, Final: final}
+	}
+	if ownerChat != a.history.chatID {
+		if final {
+			c.recordAudioFinalLocked(u.StreamID, TranscriptSegment{ID: u.UtteranceID, Track: track, StartedAt: at, Text: text, Final: true})
 		}
 		return
 	}
 
-	i := slices.IndexFunc(a.segments, func(s TranscriptSegment) bool { return s.ID == u.UtteranceID })
-	if i >= 0 && (a.segments[i].Final || u.Revision <= a.revisions[u.UtteranceID]) && u.Kind != stt.KindStarted {
-		return
-	}
-	ownerChat = a.history.chatID
-	if ownerChat == "" {
-		ownerChat = a.history.utteranceChats[u.UtteranceID]
-	}
-	at, _ := time.Parse(time.RFC3339, a.history.started[u.UtteranceID])
-	if at.IsZero() {
-		at = c.deps.Now().UTC()
-	}
-	observed = &questionbuilder.Segment{ID: u.UtteranceID, Track: track, Text: strings.TrimSpace(u.Text), At: at.UTC().Format(time.RFC3339Nano), Final: u.Kind == stt.KindFinal}
-	if u.Kind == stt.KindFinal && strings.TrimSpace(u.Text) == "" {
+	if final && text == "" {
 		if i >= 0 {
 			a.segments = slices.Delete(a.segments, i, i+1)
 			delete(a.revisions, u.UtteranceID)
-			c.audioChangedLocked()
 		}
+		c.audioChangedLocked()
 		return
 	}
 	if i < 0 {
-		started := a.history.started[u.UtteranceID]
-		if started == "" {
-			started = c.deps.Now().UTC().Format(time.RFC3339)
-		}
-		a.segments = append(a.segments, TranscriptSegment{ID: u.UtteranceID, Track: track, StartedAt: started})
+		a.segments = append(a.segments, TranscriptSegment{ID: u.UtteranceID, Track: track, StartedAt: at})
 		i = len(a.segments) - 1
 	}
 	if u.Kind != stt.KindStarted {
-		a.segments[i].Text = strings.TrimSpace(u.Text)
-		a.segments[i].Final = u.Kind == stt.KindFinal
+		a.segments[i].Text = text
+		a.segments[i].Final, a.segments[i].Incomplete = final, incomplete
 		a.revisions[u.UtteranceID] = u.Revision
 	}
-	if u.Kind == stt.KindFinal {
+	if final {
 		c.recordAudioFinalLocked(u.StreamID, a.segments[i])
-		delete(a.history.started, u.UtteranceID)
 	}
 	if u.Kind == stt.KindFinal && a.gap {
 		a.gap = false
@@ -1088,6 +1108,10 @@ func (c *Controller) submitSegments(in SubmitTranscriptInput, consume bool) (str
 			continue
 		}
 		delete(wanted, s.ID)
+		if s.Incomplete {
+			c.audio.mu.Unlock()
+			return "", errIncompleteSpeech
+		}
 		if !s.Final {
 			c.audio.mu.Unlock()
 			return "", errors.New("Фраза ещё распознаётся")
@@ -1162,6 +1186,7 @@ func (c *Controller) shutdownAudio(ctx context.Context) {
 			c.recordAudioErrorLocked(stream, err.Error())
 			c.audio.mu.Unlock()
 		}
+		c.endSpeechStream(stream)
 	}
 	_ = session.Close()
 	if err := provider.Stop(stopCtx); err != nil {

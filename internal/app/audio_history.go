@@ -219,7 +219,7 @@ func (c *Controller) recordAudioFinalLocked(stream string, segment TranscriptSeg
 	h.persist.mark()
 }
 func (c *Controller) recordAudioErrorLocked(stream, message string) {
-	c.logger.Warn("speech error", "track", c.audio.tracks[stream], "error", message)
+	c.logger.Warn("speech error", "track", c.audio.trackName(stream), "error", message)
 	h := &c.audio.history
 	id := h.streams[stream]
 	if id == "" {
@@ -232,7 +232,7 @@ func (c *Controller) recordAudioErrorLocked(stream, message string) {
 	if doc == nil || len(doc.session.Errors) >= 500 {
 		return
 	}
-	event := audiohistory.Failure{At: c.deps.Now().UTC(), Track: c.audio.tracks[stream], Message: uiText(message)}
+	event := audiohistory.Failure{At: c.deps.Now().UTC(), Track: c.audio.trackName(stream), Message: uiText(message)}
 	if !c.historyBudgetLocked(doc, event) {
 		return
 	}

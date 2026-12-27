@@ -18,6 +18,7 @@ import (
 var unsentFinalWait = 6 * time.Second
 
 var errNoUnsent = errors.New("Нет новых реплик собеседника")
+var errIncompleteSpeech = errors.New("Распознавание прервано. Проверьте неполную фразу в поле ввода")
 
 // unsentSystemLocked lists the IDs of system phrases after the last sent phrase, in transcript order.
 func (a *audioState) unsentSystemLocked() []string {
@@ -29,7 +30,7 @@ func (a *audioState) unsentSystemLocked() []string {
 	}
 	ids := []string{}
 	for _, s := range a.segments[start:] {
-		if s.Track == "system" {
+		if s.Track == "system" && !s.Incomplete {
 			ids = append(ids, s.ID)
 		}
 	}
@@ -120,8 +121,11 @@ func (c *Controller) sendUnsent(ctx context.Context, chatID string, ids []string
 		pending := false
 		for _, s := range a.segments {
 			if !s.Final && slices.Contains(ids, s.ID) {
+				if s.Incomplete {
+					a.mu.Unlock()
+					return "", errIncompleteSpeech
+				}
 				pending = true
-				break
 			}
 		}
 		if !pending {

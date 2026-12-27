@@ -399,7 +399,7 @@ func TestWorkerLossStopsListening(t *testing.T) {
 	h.listen(t)
 	h.session.events <- errors.New("связь с распознавателем потеряна: EOF")
 	_ = h.session.Close()
-	v := waitAudio(t, h.c, "failed", func(v AudioView) bool { return v.Model == "failed" && !v.Listening })
+	v := waitAudio(t, h.c, "failed", func(v AudioView) bool { return v.Model == "failed" && !v.Listening && v.Busy == "" })
 	if !strings.Contains(v.Error, "связь с распознавателем потеряна") {
 		t.Fatalf("error %q", v.Error)
 	}

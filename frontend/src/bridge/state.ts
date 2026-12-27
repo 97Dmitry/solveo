@@ -397,6 +397,7 @@ const transcriptSegmentSchema = z.object({
   started_at: z.iso.datetime(),
   text: z.string().max(65536),
   final: z.boolean(),
+  incomplete: z.boolean().optional(),
   sent: z.boolean().optional(),
 } satisfies Shape<app.TranscriptSegment>);
 export const audioSchema = z.object({

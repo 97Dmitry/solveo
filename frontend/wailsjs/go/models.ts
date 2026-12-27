@@ -57,6 +57,7 @@ export namespace app {
 	    started_at: string;
 	    text: string;
 	    final: boolean;
+	    incomplete?: boolean;
 	    sent?: boolean;
 	
 	    static createFrom(source: any = {}) {
@@ -71,6 +72,7 @@ export namespace app {
 	        this.started_at = source["started_at"];
 	        this.text = source["text"];
 	        this.final = source["final"];
+	        this.incomplete = source["incomplete"];
 	        this.sent = source["sent"];
 	    }
 	}
